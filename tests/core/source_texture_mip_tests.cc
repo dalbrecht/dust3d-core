@@ -329,6 +329,9 @@ void legacyLayoutRoundingMatchesChartAdmission()
 int main()
 {
     try {
+        const dust3d::SourceTextureMipBakeResult originalLayout { {}, {}, {}, {}, {}, {}, 0., size_t { 42 }, size_t { 7 } };
+        require(originalLayout.payloadBytes == 42 && originalLayout.rasterSamples == 7 && !originalLayout.hasUnprovenLegacyOwnership,
+            "The fallback flag must preserve existing positional initializers");
         diagonalChartsAndTrilinearFootprints();
         oddDimensionsAndMapSemantics();
         neutralNormalAndUnknownAtlas();

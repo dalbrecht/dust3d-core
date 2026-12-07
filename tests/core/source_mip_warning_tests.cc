@@ -35,6 +35,7 @@ void fallbackWarningRejectsInsufficientQuota()
         dust3d::native::appendSourceMipFallbackWarning(warning, "Known procedural mip triangle has no single owning island; mipmaps are disabled.", budget);
     } catch (const dust3d::native::DocumentError& error) {
         require(error.status() == DUST3D_STATUS_LIMIT_EXCEEDED, "Quota failure preserves typed limit status");
+        require(warning.empty(), "Known insufficient quota must fail before mutating the warning");
         return;
     }
     throw std::runtime_error("Warning growth exceeded its quota without a failure");

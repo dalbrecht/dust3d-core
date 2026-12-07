@@ -77,6 +77,8 @@ struct SourceTextureMipBakeResult {
     std::vector<TextureImage> emissiveLevels;
     std::vector<TextureImage> normalLevels; // Empty when the base normal is absent.
     double maximumSamplingLod = 0;
+    size_t payloadBytes = 0;
+    size_t rasterSamples = 0;
     bool hasUnprovenLegacyOwnership = false;
     /// Returns a static diagnostic for an ownership fallback, otherwise an empty string.
     /// The pointer remains valid for the program lifetime.
@@ -84,8 +86,6 @@ struct SourceTextureMipBakeResult {
     {
         return hasUnprovenLegacyOwnership ? "Known procedural mip triangle has no single owning island; mipmaps are disabled." : "";
     }
-    size_t payloadBytes = 0;
-    size_t rasterSamples = 0;
 };
 class SourceTextureBaker {
 public:

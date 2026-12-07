@@ -216,6 +216,14 @@ namespace native {
         if (!diagnostic || !*diagnostic)
             return;
         const size_t previousCapacity = warning.capacity();
+        const size_t additional = std::char_traits<char>::length(diagnostic) + (warning.empty() ? 0 : 1);
+        if (additional > warning.max_size() - warning.size())
+            limit("Source mip fallback diagnostic exceeds string capacity.");
+        const size_t required = warning.size() + additional;
+        if (required > previousCapacity) {
+            auto planned = output;
+            charge(planned, required - previousCapacity);
+        }
         if (!warning.empty())
             warning += ' ';
         warning += diagnostic;
