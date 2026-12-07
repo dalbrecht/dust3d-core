@@ -173,7 +173,7 @@ void pureOriginalPolygons()
     const auto output = encodeObjDocument(source);
     compare(parse(output.bytes().data(), output.bytes().size()), source);
 }
-std::unique_ptr<Object> referenceObject(const std::vector<uint8_t>& archive)
+std::unique_ptr<Object> referenceObject(const std::vector<uint8_t>& archive, bool generateNormals = true)
 {
     std::lock_guard<std::mutex> lock(engineMutex());
     std::string warning;
@@ -181,6 +181,7 @@ std::unique_ptr<Object> referenceObject(const std::vector<uint8_t>& archive)
     auto snapshot = readDocument(archive.data(), archive.size(), warning, nullptr, &imports);
     MeshGenerator generator(snapshot.release());
     generator.setImportedModelData(imports.takeGeometry());
+    generator.setGenerateNormals(generateNormals);
     generator.generate();
     require(generator.isSuccessful(), "Bounded mixed reference generation must succeed");
     std::unique_ptr<Object> object(generator.takeObject());
@@ -238,6 +239,13 @@ void unusedImportedVerticesDoNotAffectDeformation()
                     return first.x() == second.x() && first.y() == second.y() && first.z() == second.z();
                 }),
         "Preview ignores unused indexed positions without normals");
+
+    const auto geometryOnly = referenceObject(archive, false);
+    require(preview->triangleVertexNormals() != nullptr, "Renderable geometry still needs corner normals");
+    require(geometryOnly->triangleNormals.empty() && geometryOnly->triangleVertexNormals() == nullptr,
+        "Geometry-only generation must skip both face normals and smoothing");
+    require(geometryOnly->triangleAndQuads == preview->triangleAndQuads,
+        "Skipping normal preparation must preserve geometry");
 
     Dust3DObjExportOptions options {};
     options.struct_size = sizeof(options);

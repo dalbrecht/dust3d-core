@@ -181,6 +181,7 @@ public:
     void setId(uint64_t id);
     uint64_t id();
     void setImportedModelData(std::map<std::string, ImportedModelData>&& importedModelData);
+    void setGenerateNormals(bool enabled) { m_generateNormals = enabled; }
 
 protected:
     Snapshot* snapshot() { return m_snapshot; }
@@ -207,6 +208,7 @@ private:
     bool m_isSuccessful = false;
     bool m_cacheEnabled = false;
     float m_smoothShadingThresholdAngleDegrees = 60;
+    bool m_generateNormals = true;
     uint64_t m_id = 0;
     std::map<std::string, ImportedModelData> m_importedModelData;
 

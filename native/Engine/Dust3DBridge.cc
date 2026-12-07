@@ -219,6 +219,8 @@ namespace native {
         // MeshGenerator owns the raw Snapshot constructor argument.
         dust3d::MeshGenerator generator(snapshot.get());
         snapshot.release();
+        if (outputs.purpose == GenerationPurpose::originalExport && outputs.objDocument && !outputs.fbxGeometry)
+            generator.setGenerateNormals(false);
         if (imports)
             generator.setImportedModelData(imports->takeGeometry());
         if (cache)
