@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <dust3d/base/string.h>
 #include <dust3d/mesh/mesh_generator.h>
 #include <mutex>
 #include <numeric>
@@ -244,10 +245,18 @@ namespace native {
         if (object->triangles.size() > 5000000)
             throw dust3d::native::DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "The generated mesh exceeds the five million triangle limit.");
         std::unique_ptr<Snapshot> generated;
-        if (outputs.uvs || outputs.sourceBaked || outputs.rigInput) {
+        if (outputs.uvs || outputs.sourceBaked || outputs.rigInput || outputs.glbDocument) {
             generated.reset(generator.takeSnapshot());
             if (!generated)
                 throw DocumentError(DUST3D_STATUS_GENERATION_FAILED, "The generator returned no UV material snapshot.");
+        }
+        if (outputs.glbDocument) {
+            for (const auto& component : generated->components) {
+                checkOutputCancellation(outputs);
+                auto name = String::valueOrEmpty(component.second, "name");
+                if (!name.empty())
+                    object->componentNames.try_emplace(Uuid(component.first), std::move(name));
+            }
         }
         // Stage retention before preparation publishes any other requested output.
         std::unique_ptr<GeneratedRigInput> rigInput;

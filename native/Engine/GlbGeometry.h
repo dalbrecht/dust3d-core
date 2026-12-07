@@ -65,13 +65,17 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     const auto* uvs = object.triangleVertexUvs();
     if (uvs && uvs->size() != object.triangles.size())
         throw std::invalid_argument("GLB UVs must align with triangles");
+    const auto& proceduralUvs = object.triangleProceduralUvs;
+    const bool hasProceduralUvs = !proceduralUvs.empty() && proceduralUvs.size() == object.triangles.size()
+        && std::all_of(proceduralUvs.begin(), proceduralUvs.end(), [](const auto& record) { return record.has_value(); });
+    const bool hasUvs = uvs || hasProceduralUvs;
     const bool vertexColors = !object.vertexColors.empty();
     const bool cornerColors = !object.triangleVertexColors.empty();
     if ((vertexColors && object.vertexColors.size() != object.vertices.size())
         || (cornerColors && object.triangleVertexColors.size() != object.triangles.size()))
         throw std::invalid_argument("GLB colors must align with geometry");
     const bool hasColors = vertexColors || cornerColors;
-    const size_t stride = 36 + (hasParts ? 12 : 0) + (normals ? 36 : 0) + (uvs ? 24 : 0) + (hasColors ? 48 : 0);
+    const size_t stride = 36 + (hasParts ? 12 : 0) + (normals ? 36 : 0) + (hasUvs ? 24 : 0) + (hasColors ? 48 : 0);
     if (object.triangles.empty() || object.triangles.size() > std::min<size_t>(maximumBytes, UINT32_MAX) / stride)
         throw std::length_error("GLB geometry exceeds its bounds");
 
@@ -96,17 +100,23 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
         checkBatch();
         if (triangle.size() != 3)
             throw std::invalid_argument("GLB geometry requires triangles");
-        for (auto index : triangle) {
-            const auto& vertex = object.vertices.at(index);
-            for (size_t axis = 0; axis < 3; ++axis) {
+        std::array<Vector3, 3> converted;
+        for (size_t corner = 0; corner < triangle.size(); ++corner) {
+            const auto& vertex = object.vertices.at(triangle[corner]);
+            std::array<float, 3> values;
+            for (size_t axis = 0; axis < values.size(); ++axis) {
                 if (!std::isfinite(vertex[axis]) || std::abs(vertex[axis]) > std::numeric_limits<float>::max())
                     throw std::invalid_argument("Invalid GLB position");
-                const auto value = static_cast<float>(vertex[axis]);
-                minimum[axis] = std::min(minimum[axis], value);
-                maximum[axis] = std::max(maximum[axis], value);
-                appendFloat(value);
+                values[axis] = static_cast<float>(vertex[axis]);
+                minimum[axis] = std::min(minimum[axis], values[axis]);
+                maximum[axis] = std::max(maximum[axis], values[axis]);
+                appendFloat(values[axis]);
             }
+            converted[corner] = Vector3(values[0], values[1], values[2]);
         }
+        const auto normal = Vector3::crossProduct(converted[1] - converted[0], converted[2] - converted[0]);
+        if (normal.length() < 1e-12)
+            throw std::invalid_argument("GLB triangle collapses at float precision");
     }
 
     using Json = nlohmann::json;
@@ -154,13 +164,14 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
         }
         addAttribute("NORMAL", "VEC3", offset);
     }
-    if (uvs) {
+    if (hasUvs) {
         const auto offset = binary.size();
-        for (const auto& triangle : *uvs) {
+        for (size_t face = 0; face < object.triangles.size(); ++face) {
             checkBatch();
-            if (triangle.size() != 3)
+            if (uvs && uvs->at(face).size() != 3)
                 throw std::invalid_argument("GLB UVs must align with corners");
-            for (const auto& uv : triangle) {
+            for (size_t corner = 0; corner < 3; ++corner) {
+                const auto& uv = uvs ? uvs->at(face)[corner] : proceduralUvs[face]->uv[corner];
                 for (size_t axis = 0; axis < 2; ++axis) {
                     if (!std::isfinite(uv[axis]) || std::abs(uv[axis]) > std::numeric_limits<float>::max())
                         throw std::invalid_argument("Invalid GLB UV");

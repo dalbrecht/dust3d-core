@@ -267,6 +267,41 @@ void cancelledJsonWritePreservesBufferedPrefix()
     }
 }
 
+void combinedPartsKeepNamesAndGeneratedUvs()
+{
+    auto snapshot = makeSnapshot();
+    snapshot.components[component]["combineMode"] = "Normal";
+    const Dust3DGlbExportOptions options { sizeof(Dust3DGlbExportOptions), 1024 * 1024, nullptr };
+    Dust3DError error {};
+    const auto exported = load(archive(snapshot), options, error);
+    require(exported && error.status == DUST3D_STATUS_OK, "Combined geometry must export");
+    const auto json = readOutput(dust3d_glb_export_bytes(exported.get()), dust3d_glb_export_byte_count(exported.get()));
+    const auto& mesh = json.at("meshes").at(0);
+    require(mesh.at("extras").at("dust3dParts").at(0).at("name") == "vest @armor/2", "Combined component name changed");
+    require(mesh.at("primitives").at(0).at("attributes").count("TEXCOORD_0"), "Generated procedural UVs are missing");
+}
+
+void collapsedFloatTriangleCannotReplacePublishedOutput()
+{
+    dust3d::Object object;
+    object.vertices = { { 999999, 0, 0 }, { 999999.00001, 0, 0 }, { 999999, 1, 0 } };
+    object.triangles = { { 0, 1, 2 } };
+    std::vector<uint8_t> bytes { 1, 2, 3 };
+    Dust3DMesh preview;
+    dust3d::native::GenerationOutputs outputs;
+    outputs.purpose = dust3d::native::GenerationPurpose::originalExport;
+    outputs.glbDocument = &bytes;
+    try {
+        dust3d::native::prepareGeneratedObject(object, nullptr, preview, outputs);
+    } catch (const std::invalid_argument& failure) {
+        require(std::string_view(failure.what()).find("float precision") != std::string_view::npos,
+            "Collapsed geometry must report the conversion failure");
+        require(bytes == std::vector<uint8_t>({ 1, 2, 3 }), "Failed GLB preparation must preserve the previous result");
+        return;
+    }
+    throw std::runtime_error("A triangle collapsed by float conversion was published");
+}
+
 void staticGeometryAndAtomicPreparation()
 {
     dust3d::Object object;
@@ -278,6 +313,9 @@ void staticGeometryAndAtomicPreparation()
     const std::string shield = u8"shield \"\\\n雪 \U0001F6E1";
     object.componentNames = { { a, "vest @armor/2" }, { b, shield } };
     object.vertexColors = { { 1, 0, 0, .5 }, { 0, 1, 0 }, { 0, 0, 1 } };
+    const dust3d::ProceduralTriangleUv procedural { a,
+        { dust3d::Vector2(.125, .25), dust3d::Vector2(.75, .25), dust3d::Vector2(.125, .5) }, std::nullopt };
+    object.triangleProceduralUvs.resize(object.triangles.size(), procedural);
     std::vector<uint8_t> bytes;
     Dust3DMesh preview;
     dust3d::native::GenerationOutputs outputs;
@@ -293,6 +331,15 @@ void staticGeometryAndAtomicPreparation()
     const auto& mesh = json.at("meshes").at(0);
     const auto& attributes = mesh.at("primitives").at(0).at("attributes");
     require(attributes.count("COLOR_0") == 1, "Vertex color missing");
+    require(attributes.count("TEXCOORD_0"), "Procedural UVs must be exported");
+    const auto uvRoundTrip = dust3d::native::readGlb(bytes.data(), bytes.size());
+    for (const auto& triangle : uvRoundTrip.model.triangleCornerUvs) {
+        require(triangle.has_value(), "Round-trip lost procedural UVs");
+        for (size_t corner = 0; corner < 3; ++corner)
+            require((*triangle)[corner].x() == procedural.uv[corner].x()
+                    && (*triangle)[corner].y() == procedural.uv[corner].y(),
+                "Procedural UV values changed");
+    }
     const auto& parts = mesh.at("extras").at("dust3dParts");
     require(parts.size() == 3, "Part table must deduplicate repeated owners");
     require(parts.at(0).at("id") == b.toString() && parts.at(0).at("name") == shield, "First owner changed");
@@ -358,6 +405,8 @@ int main()
         rejectsLatentRigHollowAndHiddenClips();
         rejectsAmbiguousStaticXmlAndLatentEyelids();
         cancelledJsonWritePreservesBufferedPrefix();
+        combinedPartsKeepNamesAndGeneratedUvs();
+        collapsedFloatTriangleCannotReplacePublishedOutput();
         staticGeometryAndAtomicPreparation();
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';
