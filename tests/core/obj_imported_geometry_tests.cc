@@ -39,14 +39,26 @@ void appendFloat(std::vector<uint8_t>& bytes, float value)
     std::memcpy(&bits, &value, sizeof(bits));
     appendWord(bytes, bits);
 }
-std::vector<uint8_t> blueTriangleGlb()
+std::vector<uint8_t> blueTriangleGlb(bool unusedOutlier)
 {
     std::vector<uint8_t> binary;
-    for (float value : { -.5f, 0.f, 0.f, .5f, 1.f, 0.f, 0.f, .5f, .5f,
-             0.f, 0.f, 1.f, 0.f, .5f, 1.f })
+    for (float value : { -.5f, 0.f, 0.f, .5f, 1.f, 0.f, 0.f, .5f, .5f })
         appendFloat(binary, value);
-    require(binary.size() == 60, "unexpected synthetic GLB binary length");
-    std::string json = R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":60}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.5,0,0],"max":[0.5,1,0.5]},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}}]})";
+    if (unusedOutlier)
+        for (float value : { 100.f, 25.f, 5.f })
+            appendFloat(binary, value);
+    for (float value : { 0.f, 0.f, 1.f, 0.f, .5f, 1.f })
+        appendFloat(binary, value);
+
+    std::string json;
+    if (unusedOutlier) {
+        appendFloat(binary, 0.f);
+        appendFloat(binary, 0.f);
+        binary.insert(binary.end(), { 0, 0, 1, 0, 2, 0, 0, 0 });
+        json = R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":88}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},{"buffer":0,"byteOffset":80,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-0.5,0,0],"max":[100,25,5]},{"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},{"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}}]})";
+    } else {
+        json = R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":60}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.5,0,0],"max":[0.5,1,0.5]},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}}]})";
+    }
     while (json.size() % 4)
         json.push_back(' ');
     std::vector<uint8_t> glb;
@@ -59,10 +71,10 @@ std::vector<uint8_t> blueTriangleGlb()
     appendWord(glb, static_cast<uint32_t>(binary.size()));
     appendWord(glb, 0x004e4942);
     glb.insert(glb.end(), binary.begin(), binary.end());
-    require(glb.size() == 580, "Approved synthetic GLB must remain exactly 580 bytes");
+    require(unusedOutlier ? glb.size() < 1024 : glb.size() == 580, "Synthetic GLB must remain bounded");
     return glb;
 }
-std::vector<uint8_t> mixedArchive()
+std::vector<uint8_t> mixedArchive(bool unusedOutlier = false)
 {
     const std::string imported = "{00000100-0000-4000-8000-000000000100}";
     const std::string model = "{00000300-0000-4000-8000-000000000300}";
@@ -90,7 +102,7 @@ std::vector<uint8_t> mixedArchive()
                      "<component id='{00000201-0000-4000-8000-000000000201}' linkDataType='partId' linkData='"
         + procedural + "' color='#ff0000' combineMode='Uncombined'/>"
                        "</components></canvas>";
-    const auto glb = blueTriangleGlb();
+    const auto glb = blueTriangleGlb(unusedOutlier);
     const std::string prefix = "DUST3D 1.0 xml ";
     const std::string header = "<ds3><model name='model.xml' offset='0' size='" + std::to_string(xml.size())
         + "'/><asset name='models/" + model + ".glb' offset='" + std::to_string(xml.size())
@@ -101,7 +113,7 @@ std::vector<uint8_t> mixedArchive()
     const auto envelope = text.str();
     std::vector<uint8_t> archive(envelope.begin(), envelope.end());
     archive.insert(archive.end(), glb.begin(), glb.end());
-    require(xml.size() == 1580 && archive.size() == 2336, "Approved mixed archive must retain exact bounded sizes");
+    require(xml.size() == 1580 && (unusedOutlier ? archive.size() < 4096 : archive.size() == 2336), "Mixed archive must remain bounded");
     return archive;
 }
 
@@ -215,6 +227,26 @@ void mixedOriginalGeometry()
     require(!parse(copy.data(), copy.size()).faces.empty(), "Caller copy must outlive all native owners");
     std::cout << "Mixed original OBJ vertices=" << parsed.vertices.size() << " polygons=" << parsed.faces.size() << " bytes=" << copy.size() << '\n';
 }
+void unusedImportedVerticesDoNotAffectDeformation()
+{
+    const auto archive = mixedArchive(true);
+    const auto preview = referenceObject(archive);
+    const auto previewWithoutOutlier = referenceObject(mixedArchive());
+    require(preview->vertices.size() == previewWithoutOutlier->vertices.size()
+            && std::equal(preview->vertices.begin(), preview->vertices.end(), previewWithoutOutlier->vertices.begin(),
+                [](const auto& first, const auto& second) {
+                    return first.x() == second.x() && first.y() == second.y() && first.z() == second.z();
+                }),
+        "Preview ignores unused indexed positions without normals");
+
+    Dust3DObjExportOptions options {};
+    options.struct_size = sizeof(options);
+    Dust3DError error {};
+    std::unique_ptr<Dust3DObjExport, decltype(&dust3d_obj_export_destroy)> output(
+        dust3d_obj_export_load(archive.data(), archive.size(), &options, &error), dust3d_obj_export_destroy);
+    require(output && error.status == DUST3D_STATUS_OK, error.message);
+    compare(parse(dust3d_obj_export_bytes(output.get()), dust3d_obj_export_byte_count(output.get())), *preview);
+}
 void indexedImportedGeometry(const char* filename)
 {
     std::ifstream input(filename, std::ios::binary);
@@ -264,6 +296,8 @@ int main(int argc, char** argv)
             pureOriginalPolygons();
         else if (scenario == "mixed")
             mixedOriginalGeometry();
+        else if (scenario == "unused")
+            unusedImportedVerticesDoNotAffectDeformation();
         else if (scenario == "indexed" && argc == 3)
             indexedImportedGeometry(argv[2]);
         else

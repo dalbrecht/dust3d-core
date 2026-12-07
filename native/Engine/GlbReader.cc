@@ -514,6 +514,27 @@ namespace native {
                     normals = std::move(flatNormals);
                     colors = std::move(flatColors);
                 }
+                if (geometryMode == GlbGeometryMode::originalIndexed && !attributes.count("NORMAL")) {
+                    // The preview's flat-normal expansion drops unused positions. Match its
+                    // deformation bounds without splitting the referenced source vertices.
+                    const auto unused = std::numeric_limits<size_t>::max();
+                    std::vector<size_t> retainedIndex(positions.count, unused);
+                    for (auto index : indices)
+                        retainedIndex[index] = 0;
+                    size_t retainedCount = 0;
+                    for (size_t index = 0; index < retainedIndex.size(); ++index) {
+                        if (retainedIndex[index] == unused)
+                            continue;
+                        result.model.vertices[base + retainedCount] = result.model.vertices[base + index];
+                        colors[retainedCount] = colors[index];
+                        retainedIndex[index] = retainedCount++;
+                    }
+                    result.model.vertices.resize(base + retainedCount);
+                    colors.resize(retainedCount);
+                    for (size_t faceIndex = firstFace; faceIndex < result.model.faces.size(); ++faceIndex)
+                        for (auto& vertex : result.model.faces[faceIndex])
+                            vertex = base + retainedIndex[vertex - base];
+                }
                 if (geometryMode == GlbGeometryMode::renderable)
                     result.model.vertexNormals.insert(result.model.vertexNormals.end(), normals.begin(), normals.end());
                 result.model.vertexColors.insert(result.model.vertexColors.end(), colors.begin(), colors.end());
