@@ -228,8 +228,18 @@ namespace native {
             warning = untexturedSurfacePreviewWarning;
         if (imports)
             imports->load(*snapshot, modelAssets, warning);
-        if (originalObj && (hasArchivedImages || surfaceDetails || (imports && imports->hasGeometry())))
-            warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted.";
+        if (originalObj) {
+            const bool componentColors = std::any_of(snapshot->components.begin(), snapshot->components.end(), [](const auto& component) {
+                return !String::valueOrEmpty(component.second, "color").empty();
+            });
+            const bool partMaterials = std::any_of(snapshot->parts.begin(), snapshot->parts.end(), [](const auto& part) {
+                return !String::valueOrEmpty(part.second, "color").empty()
+                    || !String::valueOrEmpty(part.second, "metallic").empty()
+                    || !String::valueOrEmpty(part.second, "roughness").empty();
+            });
+            if (hasArchivedImages || surfaceDetails || componentColors || partMaterials || (imports && imports->hasGeometry()))
+                warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted.";
+        }
         return snapshot;
     }
 
