@@ -389,6 +389,9 @@ namespace native {
             bool hasVertexColors = false;
             const auto unused = std::numeric_limits<size_t>::max();
             std::map<std::pair<size_t, size_t>, size_t> canonicalPositions;
+            // Bound work even when many primitives reuse a large accessor and
+            // contribute very few new canonical vertices.
+            size_t remainingIndexedPositions = 4 * maximumVertices;
             for (const auto& primitive : primitives) {
                 object(primitive);
                 if (optionalNumber(primitive, "mode", 4) != 4 || primitive.count("targets"))
@@ -406,6 +409,11 @@ namespace native {
                 }
                 const auto positionAccessor = number(attributes.at("POSITION"));
                 const auto positions = decoder.accessor(positionAccessor, "VEC3", maximumVertices);
+                if (geometryMode == GlbGeometryMode::originalIndexed) {
+                    if (positions.count > remainingIndexedPositions)
+                        limit("cumulative OBJ position decoding exceeds budget");
+                    remainingIndexedPositions -= positions.count;
+                }
                 const size_t base = result.model.vertices.size();
                 if (geometryMode == GlbGeometryMode::renderable && positions.count > maximumVertices - base)
                     limit("total vertex count exceeds budget");
