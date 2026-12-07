@@ -388,7 +388,7 @@ namespace native {
             bool firstPrimitive = true;
             bool hasVertexColors = false;
             const auto unused = std::numeric_limits<size_t>::max();
-            std::map<size_t, std::vector<size_t>> canonicalPositions;
+            std::map<std::pair<size_t, size_t>, size_t> canonicalPositions;
             std::vector<size_t> vertexAliases;
             for (const auto& primitive : primitives) {
                 object(primitive);
@@ -542,14 +542,10 @@ namespace native {
                             vertex = base + retainedIndex[vertex - base];
                 }
                 if (geometryMode == GlbGeometryMode::originalIndexed) {
-                    auto& canonical = canonicalPositions[positionAccessor];
-                    if (canonical.empty())
-                        canonical.resize(positions.count, unused);
                     for (size_t index = 0; index < result.model.vertices.size() - base; ++index) {
-                        auto& alias = canonical[originalIndices.empty() ? index : originalIndices[index]];
-                        if (alias == unused)
-                            alias = base + index;
-                        vertexAliases.push_back(alias);
+                        const size_t sourceIndex = originalIndices.empty() ? index : originalIndices[index];
+                        const auto alias = canonicalPositions.try_emplace(std::pair { positionAccessor, sourceIndex }, base + index).first;
+                        vertexAliases.push_back(alias->second);
                     }
                 }
                 if (geometryMode == GlbGeometryMode::renderable)
