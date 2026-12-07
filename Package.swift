@@ -179,7 +179,7 @@ let package = Package(
                 "FbxAtlasGeometry.cc",
                 "PngEncoding.cc",
                 "FbxBakedMaterial.cc",
-                "FbxExportBridge.cc", "ObjExportBridge.cc",
+                "FbxExportBridge.cc", "ObjExportBridge.cc", "GlbExportBridge.cc",
                 "FbxDocument.cc",
                 "FbxNode.cc",
                 "FbxPropertyBlock.cc",

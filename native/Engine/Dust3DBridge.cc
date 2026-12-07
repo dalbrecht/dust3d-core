@@ -3,6 +3,7 @@
 #include "FbxGeometrySelection.h"
 #include "GeneratedRigInput.h"
 #include "GenerationPipeline.h"
+#include "GlbGeometry.h"
 #include "ImportedModels.h"
 #include "ImportedSurface.h"
 #include "ObjDocument.h"
@@ -33,16 +34,18 @@ namespace native {
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Unknown generation output purpose.");
             if (outputs.purpose == GenerationPurpose::rigInputOnly
                 && (!outputs.rigInput || outputs.previewVertexIndices || outputs.sources || outputs.uvs || outputs.baked
-                    || outputs.surfaces || outputs.sourceBaked || outputs.fbxGeometry || outputs.objDocument || outputs.images || outputs.useFbxAtlasUvs))
+                    || outputs.surfaces || outputs.sourceBaked || outputs.fbxGeometry || outputs.objDocument || outputs.glbDocument || outputs.images || outputs.useFbxAtlasUvs))
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Rig-input-only generation requires its owner and no other output hooks.");
             if (outputs.rigInput && outputs.maximumRigInputBytes > 256 * 1024 * 1024)
                 throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Generated rig input quota exceeds 256 MiB.");
             if (outputs.purpose == GenerationPurpose::originalExport) {
-                if ((!outputs.fbxGeometry && !outputs.objDocument) || outputs.sources || outputs.surfaces || outputs.sourceBaked || outputs.previewVertexIndices || outputs.rigInput)
+                if ((!outputs.fbxGeometry && !outputs.objDocument && !outputs.glbDocument) || outputs.sources || outputs.surfaces || outputs.sourceBaked || outputs.previewVertexIndices || outputs.rigInput)
                     throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Original exports require an export owner and cannot return render source descriptors.");
                 if ((outputs.uvs && !outputs.fbxGeometry) || (outputs.baked && (!outputs.uvs || !outputs.useFbxAtlasUvs)))
                     throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Original baked export requires aligned FBX atlas outputs.");
             }
+            if (outputs.glbDocument && (outputs.purpose != GenerationPurpose::originalExport || outputs.uvs || outputs.baked))
+                throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Static GLB requires original geometry without atlas baking.");
             if (outputs.useFbxAtlasUvs && (!outputs.fbxGeometry || !outputs.uvs))
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "FBX atlas export requires geometry and UV generation outputs.");
             if (outputs.fbxGeometry)
@@ -60,11 +63,14 @@ namespace native {
         }
         struct PreparedExports {
             std::unique_ptr<OwnedObjDocument> obj;
+            std::vector<uint8_t> glb;
             std::unique_ptr<FbxGeometrySelection> fbx;
         };
         PreparedExports prepareExports(const Object& object, const GenerationOutputs& outputs)
         {
             PreparedExports prepared;
+            if (outputs.glbDocument)
+                prepared.glb = encodeGlbGeometry(object, outputs.maximumGlbBytes, outputs.cancellation);
             if (outputs.objDocument)
                 prepared.obj = std::make_unique<OwnedObjDocument>(encodeObjDocument(object, outputs.maximumObjPayloadBytes));
             if (outputs.fbxGeometry) {
@@ -204,6 +210,8 @@ namespace native {
             *outputs.previewVertexIndices = std::move(previewVertexIndices);
         if (outputs.fbxGeometry)
             *outputs.fbxGeometry = std::move(prepared.fbx);
+        if (outputs.glbDocument)
+            *outputs.glbDocument = std::move(prepared.glb);
         if (outputs.objDocument)
             *outputs.objDocument = std::move(prepared.obj);
     }

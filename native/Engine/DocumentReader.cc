@@ -98,7 +98,21 @@ namespace native {
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "A selected animation is missing.");
         }
 
-        void validateModelXml(std::vector<uint8_t>& bytes, AnimationSelection* animation)
+        // The XML envelope has already bounded recursion depth.
+        void validateUniqueAttributes(const rapidxml::xml_node<>& element)
+        {
+            std::set<std::string_view> names;
+            for (auto* attribute = element.first_attribute(); attribute; attribute = attribute->next_attribute()) {
+                if (!names.emplace(attribute->name(), attribute->name_size()).second)
+                    throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "The model contains duplicate attributes.");
+            }
+            for (auto* child = element.first_node(); child; child = child->next_sibling()) {
+                if (child->type() == rapidxml::node_element)
+                    validateUniqueAttributes(*child);
+            }
+        }
+
+        void validateModelXml(std::vector<uint8_t>& bytes, AnimationSelection* animation, bool isStaticGlb)
         {
             validateXmlEnvelope(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
             bytes.push_back(0);
@@ -108,6 +122,21 @@ namespace native {
             auto* canvas = xml.first_node("canvas");
             if (!canvas || xml.first_node() != canvas || canvas->next_sibling())
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "The model must have a single canvas root element.");
+            if (isStaticGlb) {
+                // Snapshot conversion ignores later sections and idless authored clips.
+                for (auto* animations = canvas->first_node("animations"); animations; animations = animations->next_sibling("animations")) {
+                    for (auto* clip = animations->first_node(); clip; clip = clip->next_sibling()) {
+                        if (clip->type() == rapidxml::node_element)
+                            throw DocumentError(DUST3D_STATUS_UNSUPPORTED_ASSET, "Static GLB export does not support authored animation clips.");
+                    }
+                }
+                for (const auto* section : { "nodes", "edges", "parts", "components", "partIdList", "animations" }) {
+                    const auto* first = canvas->first_node(section);
+                    if (first && first->next_sibling(section))
+                        throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "The model contains duplicate canvas sections.");
+                }
+                validateUniqueAttributes(*canvas);
+            }
             if (animation)
                 selectAnimationMetadata(canvas, *animation);
             for (const auto* section : { "nodes", "edges", "parts" }) {
@@ -135,7 +164,7 @@ namespace native {
         }
     }
 
-    static std::unique_ptr<Snapshot> readDocumentInternal(const uint8_t* bytes, size_t size, std::string& warning, DocumentAssetObserver* observer, ImportedModels* imports, bool canReadEmptyGeometry, bool metadataOnly, AnimationSelection* animation = nullptr)
+    static std::unique_ptr<Snapshot> readDocumentInternal(const uint8_t* bytes, size_t size, std::string& warning, DocumentAssetObserver* observer, ImportedModels* imports, bool canReadEmptyGeometry, bool metadataOnly, AnimationSelection* animation = nullptr, bool isStaticGlb = false)
     {
         if (!bytes || !size)
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Choose a nonempty .ds3 document.");
@@ -205,7 +234,7 @@ namespace native {
         Ds3FileReader reader(bytes, size);
         std::vector<uint8_t> modelBytes;
         reader.loadItem(modelName, &modelBytes);
-        validateModelXml(modelBytes, animation);
+        validateModelXml(modelBytes, animation, isStaticGlb);
         auto snapshot = std::make_unique<Snapshot>();
         loadSnapshotFromXmlString(snapshot.get(), reinterpret_cast<char*>(modelBytes.data()), SnapshotXmlMode::NativeExecution);
         resolveSnapshotReferences(*snapshot);
@@ -224,6 +253,10 @@ namespace native {
     std::unique_ptr<Snapshot> readDocument(const uint8_t* bytes, size_t size, std::string& warning, DocumentAssetObserver* observer, ImportedModels* imports, bool canReadEmptyGeometry)
     {
         return readDocumentInternal(bytes, size, warning, observer, imports, canReadEmptyGeometry, false);
+    }
+    std::unique_ptr<Snapshot> readStaticGlbDocument(const uint8_t* bytes, size_t size, std::string& warning)
+    {
+        return readDocumentInternal(bytes, size, warning, nullptr, nullptr, false, false, nullptr, true);
     }
     std::unique_ptr<Snapshot> readDocumentMetadata(const uint8_t* bytes, size_t size, std::string& warning, DocumentAssetObserver* observer)
     {

@@ -170,14 +170,14 @@ namespace native {
                 }
                 return { storage.bytes + offset, count, stride, component, normalized };
             }
-            double floating(const Accessor& values, size_t index, size_t axis) const
+            double floating(const Accessor& values, size_t index, size_t axis, double magnitude = maximumCoordinate) const
             {
                 if (values.componentType != 5126 || values.normalized)
                     unsupported("this attribute requires unnormalized float components");
                 const uint32_t bits = word(values.bytes + index * values.stride + axis * 4);
                 float result;
                 std::memcpy(&result, &bits, sizeof(result));
-                if (!std::isfinite(result) || std::abs(result) > maximumCoordinate)
+                if (!std::isfinite(result) || std::abs(result) > magnitude)
                     invalid("nonfinite or out-of-range attribute");
                 return result;
             }
@@ -399,10 +399,23 @@ namespace native {
                 const auto& attributes = primitive.at("attributes");
                 object(attributes);
                 for (auto it = attributes.begin(); it != attributes.end(); ++it) {
-                    if (it.key() != "POSITION" && it.key() != "NORMAL" && it.key() != "TEXCOORD_0" && it.key() != "COLOR_0")
+                    if (it.key() != "POSITION" && it.key() != "NORMAL" && it.key() != "TEXCOORD_0" && it.key() != "COLOR_0" && it.key() != "_PART")
                         unsupported("unsupported vertex attribute: " + it.key());
                 }
                 const auto positions = decoder.accessor(number(attributes.at("POSITION")), "VEC3", maximumVertices);
+                if (attributes.count("_PART")) {
+                    const auto parts = decoder.accessor(number(attributes.at("_PART")), "SCALAR", maximumVertices);
+                    if (parts.count != positions.count)
+                        invalid("part index and position counts differ");
+                    // Static exporters use exactly representable float component IDs.
+                    // Geometry import validates this metadata without assigning authoring roles.
+                    constexpr double maximumPartIndex = uint32_t { 1 } << std::numeric_limits<float>::digits;
+                    for (size_t index = 0; index < parts.count; ++index) {
+                        const double part = decoder.floating(parts, index, 0, maximumPartIndex);
+                        if (part < 0 || std::floor(part) != part)
+                            invalid("part indices must be nonnegative integers");
+                    }
+                }
                 const size_t base = result.model.vertices.size();
                 if (positions.count > maximumVertices - base)
                     limit("total vertex count exceeds budget");
