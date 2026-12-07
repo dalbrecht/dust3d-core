@@ -383,6 +383,18 @@ namespace native {
             const auto& primitives = mesh.at("primitives");
             if (!primitives.is_array() || primitives.empty())
                 invalid("mesh has no primitives");
+            size_t partCount = 0;
+            if (mesh.count("extras") && mesh.at("extras").is_object() && mesh.at("extras").count("dust3dParts")) {
+                const auto& table = mesh.at("extras").at("dust3dParts");
+                if (!table.is_array())
+                    invalid("Dust3D part table must be an array");
+                for (const auto& entry : table) {
+                    if (!entry.is_object() || !entry.count("id") || !entry.at("id").is_string()
+                        || !entry.count("name") || !entry.at("name").is_string())
+                        invalid("Dust3D part rows require a string ID and name");
+                }
+                partCount = table.size();
+            }
             GlbAsset result;
             std::optional<size_t> selectedMaterial;
             bool firstPrimitive = true;
@@ -412,8 +424,8 @@ namespace native {
                     constexpr double maximumPartIndex = uint32_t { 1 } << std::numeric_limits<float>::digits;
                     for (size_t index = 0; index < parts.count; ++index) {
                         const double part = decoder.floating(parts, index, 0, maximumPartIndex);
-                        if (part < 0 || std::floor(part) != part)
-                            invalid("part indices must be nonnegative integers");
+                        if (part < 0 || std::floor(part) != part || part >= static_cast<double>(partCount))
+                            invalid("part index does not resolve to a Dust3D part row");
                     }
                 }
                 const size_t base = result.model.vertices.size();

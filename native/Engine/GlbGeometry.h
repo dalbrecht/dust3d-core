@@ -66,8 +66,8 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     if (uvs && uvs->size() != object.triangles.size())
         throw std::invalid_argument("GLB UVs must align with triangles");
     const auto& proceduralUvs = object.triangleProceduralUvs;
-    const bool hasProceduralUvs = !proceduralUvs.empty() && proceduralUvs.size() == object.triangles.size()
-        && std::all_of(proceduralUvs.begin(), proceduralUvs.end(), [](const auto& record) { return record.has_value(); });
+    const bool hasProceduralUvs = proceduralUvs.size() == object.triangles.size()
+        && std::any_of(proceduralUvs.begin(), proceduralUvs.end(), [](const auto& record) { return record.has_value(); });
     const bool hasUvs = uvs || hasProceduralUvs;
     const bool vertexColors = !object.vertexColors.empty();
     const bool cornerColors = !object.triangleVertexColors.empty();
@@ -171,7 +171,9 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
             if (uvs && uvs->at(face).size() != 3)
                 throw std::invalid_argument("GLB UVs must align with corners");
             for (size_t corner = 0; corner < 3; ++corner) {
-                const auto& uv = uvs ? uvs->at(face)[corner] : proceduralUvs[face]->uv[corner];
+                // A glTF primitive needs UVs at every corner. Static geometry uses
+                // the origin for unmapped corners while retaining authored values.
+                const auto uv = uvs ? uvs->at(face)[corner] : (proceduralUvs[face] ? proceduralUvs[face]->uv[corner] : Vector2(0, 0));
                 for (size_t axis = 0; axis < 2; ++axis) {
                     if (!std::isfinite(uv[axis]) || std::abs(uv[axis]) > std::numeric_limits<float>::max())
                         throw std::invalid_argument("Invalid GLB UV");

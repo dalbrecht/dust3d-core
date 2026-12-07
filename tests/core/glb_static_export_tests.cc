@@ -316,6 +316,7 @@ void staticGeometryAndAtomicPreparation()
     const dust3d::ProceduralTriangleUv procedural { a,
         { dust3d::Vector2(.125, .25), dust3d::Vector2(.75, .25), dust3d::Vector2(.125, .5) }, std::nullopt };
     object.triangleProceduralUvs.resize(object.triangles.size(), procedural);
+    object.triangleProceduralUvs.back().reset();
     std::vector<uint8_t> bytes;
     Dust3DMesh preview;
     dust3d::native::GenerationOutputs outputs;
@@ -333,11 +334,13 @@ void staticGeometryAndAtomicPreparation()
     require(attributes.count("COLOR_0") == 1, "Vertex color missing");
     require(attributes.count("TEXCOORD_0"), "Procedural UVs must be exported");
     const auto uvRoundTrip = dust3d::native::readGlb(bytes.data(), bytes.size());
+    size_t triangleIndex = 0;
     for (const auto& triangle : uvRoundTrip.model.triangleCornerUvs) {
+        const bool mapped = ++triangleIndex < object.triangles.size();
         require(triangle.has_value(), "Round-trip lost procedural UVs");
         for (size_t corner = 0; corner < 3; ++corner)
-            require((*triangle)[corner].x() == procedural.uv[corner].x()
-                    && (*triangle)[corner].y() == procedural.uv[corner].y(),
+            require((*triangle)[corner].x() == (mapped ? procedural.uv[corner].x() : 0)
+                    && (*triangle)[corner].y() == (mapped ? procedural.uv[corner].y() : 0),
                 "Procedural UV values changed");
     }
     const auto& parts = mesh.at("extras").at("dust3dParts");
@@ -359,6 +362,18 @@ void staticGeometryAndAtomicPreparation()
         "Part buffer view must describe a packed BIN range");
     for (size_t index = 0; index < 12; ++index)
         require(word(bytes.data() + binStart + partOffset + index * 4) == expected[index], "Part FLOAT bytes changed");
+    auto danglingPart = bytes;
+    const size_t firstPart = binStart + partOffset;
+    // 3.0F is an exact integer, but the three-row table ends at index 2.
+    danglingPart[firstPart + 2] = 0x40;
+    danglingPart[firstPart + 3] = 0x40;
+    bool rejectedDanglingPart = false;
+    try {
+        dust3d::native::readGlb(danglingPart.data(), danglingPart.size());
+    } catch (const std::exception&) {
+        rejectedDanglingPart = true;
+    }
+    require(rejectedDanglingPart, "Part metadata must resolve to an existing row");
     const auto& material = json.at("materials").at(0);
     require(material.at("alphaMode") == "BLEND", "Vertex alpha lost");
     require(material.at("pbrMetallicRoughness").at("metallicFactor") == 0, "Default material must be dielectric");
