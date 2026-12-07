@@ -235,7 +235,8 @@ namespace native {
             const bool partMaterials = std::any_of(snapshot->parts.begin(), snapshot->parts.end(), [](const auto& part) {
                 return !String::valueOrEmpty(part.second, "color").empty()
                     || !String::valueOrEmpty(part.second, "metallic").empty()
-                    || !String::valueOrEmpty(part.second, "roughness").empty();
+                    || !String::valueOrEmpty(part.second, "roughness").empty()
+                    || !String::valueOrEmpty(part.second, "emissive").empty();
             });
             if (hasArchivedImages || surfaceDetails || componentColors || partMaterials || (imports && imports->hasGeometry()))
                 warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted.";
