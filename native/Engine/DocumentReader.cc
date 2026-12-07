@@ -172,6 +172,7 @@ namespace native {
         std::set<std::string> names;
         std::vector<ModelAssetView> modelAssets;
         size_t modelCount = 0;
+        bool hasArchivedImages = false;
         std::string modelName;
         for (auto* item = root->first_node(); item; item = item->next_sibling()) {
             const auto name = String::trimmed(requiredAttribute(item, "name"));
@@ -191,8 +192,10 @@ namespace native {
                     throw DocumentError(DUST3D_STATUS_UNSUPPORTED_ASSET, "This operation does not yet support imported GLB materials and UVs.");
                 if (imports)
                     modelAssets.push_back({ name, bytes + binaryOffset + offset, itemSize });
-            } else if (!originalObj && type == "asset" && name.compare(0, 7, "images/") == 0) {
-                warning = untexturedImagePreviewWarning;
+            } else if (type == "asset" && name.compare(0, 7, "images/") == 0) {
+                hasArchivedImages = true;
+                if (!originalObj)
+                    warning = untexturedImagePreviewWarning;
             }
             if (observer && type != "model") {
                 observer->item(type, name, bytes + binaryOffset + offset, itemSize);
@@ -225,7 +228,7 @@ namespace native {
             warning = untexturedSurfacePreviewWarning;
         if (imports)
             imports->load(*snapshot, modelAssets, warning);
-        if (originalObj && (surfaceDetails || (imports && imports->hasGeometry())))
+        if (originalObj && (hasArchivedImages || surfaceDetails || (imports && imports->hasGeometry())))
             warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted.";
         return snapshot;
     }

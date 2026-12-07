@@ -387,6 +387,9 @@ namespace native {
             std::optional<size_t> selectedMaterial;
             bool firstPrimitive = true;
             bool hasVertexColors = false;
+            const auto unused = std::numeric_limits<size_t>::max();
+            std::map<size_t, std::vector<size_t>> canonicalPositions;
+            std::vector<size_t> vertexAliases;
             for (const auto& primitive : primitives) {
                 object(primitive);
                 if (optionalNumber(primitive, "mode", 4) != 4 || primitive.count("targets"))
@@ -402,7 +405,8 @@ namespace native {
                     if (it.key() != "POSITION" && it.key() != "NORMAL" && it.key() != "TEXCOORD_0" && it.key() != "COLOR_0")
                         unsupported("unsupported vertex attribute: " + it.key());
                 }
-                const auto positions = decoder.accessor(number(attributes.at("POSITION")), "VEC3", maximumVertices);
+                const auto positionAccessor = number(attributes.at("POSITION"));
+                const auto positions = decoder.accessor(positionAccessor, "VEC3", maximumVertices);
                 const size_t base = result.model.vertices.size();
                 if (positions.count > maximumVertices - base)
                     limit("total vertex count exceeds budget");
@@ -514,10 +518,11 @@ namespace native {
                     normals = std::move(flatNormals);
                     colors = std::move(flatColors);
                 }
+                std::vector<size_t> originalIndices;
                 if (geometryMode == GlbGeometryMode::originalIndexed && !attributes.count("NORMAL")) {
                     // The preview's flat-normal expansion drops unused positions. Match its
                     // deformation bounds without splitting the referenced source vertices.
-                    const auto unused = std::numeric_limits<size_t>::max();
+                    originalIndices.reserve(std::min(positions.count, indices.size()));
                     std::vector<size_t> retainedIndex(positions.count, unused);
                     for (auto index : indices)
                         retainedIndex[index] = 0;
@@ -527,6 +532,7 @@ namespace native {
                             continue;
                         result.model.vertices[base + retainedCount] = result.model.vertices[base + index];
                         colors[retainedCount] = colors[index];
+                        originalIndices.push_back(index);
                         retainedIndex[index] = retainedCount++;
                     }
                     result.model.vertices.resize(base + retainedCount);
@@ -535,9 +541,39 @@ namespace native {
                         for (auto& vertex : result.model.faces[faceIndex])
                             vertex = base + retainedIndex[vertex - base];
                 }
+                if (geometryMode == GlbGeometryMode::originalIndexed) {
+                    auto& canonical = canonicalPositions[positionAccessor];
+                    if (canonical.empty())
+                        canonical.resize(positions.count, unused);
+                    for (size_t index = 0; index < result.model.vertices.size() - base; ++index) {
+                        auto& alias = canonical[originalIndices.empty() ? index : originalIndices[index]];
+                        if (alias == unused)
+                            alias = base + index;
+                        vertexAliases.push_back(alias);
+                    }
+                }
                 if (geometryMode == GlbGeometryMode::renderable)
                     result.model.vertexNormals.insert(result.model.vertexNormals.end(), normals.begin(), normals.end());
                 result.model.vertexColors.insert(result.model.vertexColors.end(), colors.begin(), colors.end());
+            }
+            if (geometryMode == GlbGeometryMode::originalIndexed) {
+                // Resolve shared source positions across primitives without merging coincident
+                // vertices from different accessors. Corner UVs remain attached to faces.
+                size_t distinct = 0;
+                for (size_t index = 0; index < vertexAliases.size(); ++index) {
+                    if (vertexAliases[index] == index) {
+                        result.model.vertices[distinct] = result.model.vertices[index];
+                        result.model.vertexColors[distinct] = result.model.vertexColors[index];
+                        vertexAliases[index] = distinct++;
+                    } else {
+                        vertexAliases[index] = vertexAliases[vertexAliases[index]];
+                    }
+                }
+                for (auto& face : result.model.faces)
+                    for (auto& vertex : face)
+                        vertex = vertexAliases[vertex];
+                result.model.vertices.resize(distinct);
+                result.model.vertexColors.resize(distinct);
             }
             // An empty color array lets the inherited generator retain part colors.
             // Mixed primitives need aligned white defaults only when colors are present.

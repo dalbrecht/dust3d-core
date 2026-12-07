@@ -39,6 +39,22 @@ void appendFloat(std::vector<uint8_t>& bytes, float value)
     std::memcpy(&bits, &value, sizeof(bits));
     appendWord(bytes, bits);
 }
+std::vector<uint8_t> makeGlb(std::string json, const std::vector<uint8_t>& binary)
+{
+    while (json.size() % 4)
+        json.push_back(' ');
+    std::vector<uint8_t> glb;
+    appendWord(glb, 0x46546c67);
+    appendWord(glb, 2);
+    appendWord(glb, static_cast<uint32_t>(28 + json.size() + binary.size()));
+    appendWord(glb, static_cast<uint32_t>(json.size()));
+    appendWord(glb, 0x4e4f534a);
+    glb.insert(glb.end(), json.begin(), json.end());
+    appendWord(glb, static_cast<uint32_t>(binary.size()));
+    appendWord(glb, 0x004e4942);
+    glb.insert(glb.end(), binary.begin(), binary.end());
+    return glb;
+}
 std::vector<uint8_t> blueTriangleGlb(bool unusedOutlier)
 {
     std::vector<uint8_t> binary;
@@ -59,18 +75,7 @@ std::vector<uint8_t> blueTriangleGlb(bool unusedOutlier)
     } else {
         json = R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":60}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.5,0,0],"max":[0.5,1,0.5]},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}}]})";
     }
-    while (json.size() % 4)
-        json.push_back(' ');
-    std::vector<uint8_t> glb;
-    appendWord(glb, 0x46546c67);
-    appendWord(glb, 2);
-    appendWord(glb, static_cast<uint32_t>(28 + json.size() + binary.size()));
-    appendWord(glb, static_cast<uint32_t>(json.size()));
-    appendWord(glb, 0x4e4f534a);
-    glb.insert(glb.end(), json.begin(), json.end());
-    appendWord(glb, static_cast<uint32_t>(binary.size()));
-    appendWord(glb, 0x004e4942);
-    glb.insert(glb.end(), binary.begin(), binary.end());
+    const auto glb = makeGlb(std::move(json), binary);
     require(unusedOutlier ? glb.size() < 1024 : glb.size() == 580, "Synthetic GLB must remain bounded");
     return glb;
 }
@@ -255,6 +260,46 @@ void unusedImportedVerticesDoNotAffectDeformation()
     require(output && error.status == DUST3D_STATUS_OK, error.message);
     compare(parse(dust3d_obj_export_bytes(output.get()), dust3d_obj_export_byte_count(output.get())), *preview);
 }
+void sharedSourceIndicesSurvivePrimitiveBoundaries()
+{
+    std::vector<uint8_t> binary;
+    for (float value : { 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 1.f, 0.f })
+        appendFloat(binary, value);
+    binary.insert(binary.end(), { 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 2, 0, 3, 0, 0, 0 });
+    const auto glb = makeGlb(
+        R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":64}],"bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":6},{"buffer":0,"byteOffset":56,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"},{"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1},{"attributes":{"POSITION":0},"indices":2}]}]})",
+        binary);
+    const auto asset = readGlb(glb.data(), glb.size(), GlbGeometryMode::originalIndexed);
+    require(asset.model.vertices.size() == 4 && asset.model.faces.size() == 2,
+        "Primitives sharing a position accessor must retain four source vertices");
+    require(asset.model.faces[0][0] == asset.model.faces[1][0] && asset.model.faces[0][2] == asset.model.faces[1][1],
+        "The two primitives must share the same edge indices");
+}
+
+void unusedArchiveImagesRetainAnExportWarning()
+{
+    const std::string partId = "{10000000-0000-4000-8000-000000000001}";
+    const auto xml = "<canvas originX='0' originY='0' originZ='0'><nodes><node id='{10000000-0000-4000-8000-000000000002}' partId='" + partId
+        + "' x='.5' y='.5' z='.5' radius='.2'/></nodes><edges/><parts><part id='" + partId
+        + "'/></parts><components><component id='{10000000-0000-4000-8000-000000000003}' linkDataType='partId' linkData='"
+        + partId + "' combineMode='Uncombined'/></components></canvas>";
+    const std::string prefix = "DUST3D 1.0 xml ";
+    const auto header = "<ds3><model name='model.xml' offset='0' size='" + std::to_string(xml.size())
+        + "'/><asset name='images/unused.png' offset='" + std::to_string(xml.size()) + "' size='1'/></ds3>";
+    std::ostringstream text;
+    text << prefix << std::setfill('0') << std::setw(10) << prefix.size() + 12 + header.size() << "\r\n"
+         << header << xml << 'x';
+    const auto archive = text.str();
+    Dust3DObjExportOptions options {};
+    options.struct_size = sizeof(options);
+    Dust3DError error {};
+    std::unique_ptr<Dust3DObjExport, decltype(&dust3d_obj_export_destroy)> output(
+        dust3d_obj_export_load(reinterpret_cast<const uint8_t*>(archive.data()), archive.size(), &options, &error),
+        dust3d_obj_export_destroy);
+    require(output && error.status == DUST3D_STATUS_OK, error.message);
+    require(std::string(dust3d_obj_export_warning(output.get())).find("Materials, textures") != std::string::npos,
+        "OBJ must report omitted archived images without a preview diagnostic");
+}
 void indexedImportedGeometry(const char* filename)
 {
     std::ifstream input(filename, std::ios::binary);
@@ -304,9 +349,11 @@ int main(int argc, char** argv)
             pureOriginalPolygons();
         else if (scenario == "mixed")
             mixedOriginalGeometry();
-        else if (scenario == "unused")
+        else if (scenario == "unused") {
             unusedImportedVerticesDoNotAffectDeformation();
-        else if (scenario == "indexed" && argc == 3)
+            sharedSourceIndicesSurvivePrimitiveBoundaries();
+            unusedArchiveImagesRetainAnExportWarning();
+        } else if (scenario == "indexed" && argc == 3)
             indexedImportedGeometry(argv[2]);
         else
             throw std::runtime_error("Unknown OBJ scenario");
