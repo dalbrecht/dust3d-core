@@ -43,6 +43,8 @@ void requireStaticAuthorship(const dust3d::Snapshot& snapshot)
 
     for (const auto& component : snapshot.components) {
         const auto& attributes = component.second;
+        if (!String::valueOrEmpty(attributes, "wrapBindTo").empty())
+            throw DocumentError(DUST3D_STATUS_UNSUPPORTED_ASSET, "Static GLB export does not support authored garment weight bindings.");
         const auto pattern = String::valueOrEmpty(attributes, "wrapPattern");
         if (!String::valueOrEmpty(attributes, "colorImageId").empty()
             || (!pattern.empty() && pattern != "None")

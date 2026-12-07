@@ -67,11 +67,11 @@ namespace native {
             std::vector<uint8_t> glb;
             std::unique_ptr<FbxGeometrySelection> fbx;
         };
-        PreparedExports prepareExports(const Object& object, const GenerationOutputs& outputs)
+        PreparedExports prepareExports(const Object& object, const Snapshot* generated, const GenerationOutputs& outputs)
         {
             PreparedExports prepared;
             if (outputs.glbDocument)
-                prepared.glb = encodeGlbGeometry(object, outputs.maximumGlbBytes, outputs.cancellation);
+                prepared.glb = encodeGlbGeometry(object, outputs.maximumGlbBytes, outputs.cancellation, generated);
             if (outputs.objDocument)
                 prepared.obj = std::make_unique<OwnedObjDocument>(encodeObjDocument(object, outputs.maximumObjPayloadBytes));
             if (outputs.fbxGeometry) {
@@ -122,7 +122,7 @@ namespace native {
         std::vector<size_t> previewVertexIndices;
         // Validate/copy original geometry before any bake now that float validation is skipped.
         if (outputs.purpose == GenerationPurpose::originalExport)
-            prepared = prepareExports(*object, outputs);
+            prepared = prepareExports(*object, generated, outputs);
         if (outputs.purpose == GenerationPurpose::preview) {
             mesh->vertices.reserve(object->triangles.size() * 3);
             if (outputs.previewVertexIndices)
@@ -205,7 +205,7 @@ namespace native {
             sourceBaked->prepare(*object, *generated, *mesh, *surfaces);
         }
         if (outputs.purpose == GenerationPurpose::preview)
-            prepared = prepareExports(*object, outputs);
+            prepared = prepareExports(*object, generated, outputs);
         checkOutputCancellation(outputs);
         if (outputs.previewVertexIndices)
             *outputs.previewVertexIndices = std::move(previewVertexIndices);
@@ -249,14 +249,6 @@ namespace native {
             generated.reset(generator.takeSnapshot());
             if (!generated)
                 throw DocumentError(DUST3D_STATUS_GENERATION_FAILED, "The generator returned no UV material snapshot.");
-        }
-        if (outputs.glbDocument) {
-            for (const auto& component : generated->components) {
-                checkOutputCancellation(outputs);
-                auto name = String::valueOrEmpty(component.second, "name");
-                if (!name.empty())
-                    object->componentNames.try_emplace(Uuid(component.first), std::move(name));
-            }
         }
         // Stage retention before preparation publishes any other requested output.
         std::unique_ptr<GeneratedRigInput> rigInput;

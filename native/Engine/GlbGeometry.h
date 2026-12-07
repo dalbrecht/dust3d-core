@@ -52,7 +52,7 @@ private:
 
 /// Encode original static triangles, retaining available corner attributes.
 inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maximumBytes,
-    const Dust3DCancellationToken* cancellation)
+    const Dust3DCancellationToken* cancellation, const Snapshot* snapshot = nullptr)
 {
     checkCancellation(cancellation);
     if (!object.vertexBone1.empty() || !object.vertexBone2.empty()
@@ -135,7 +135,7 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     };
     Json mesh = Json::object();
     if (hasParts) {
-        const auto metadata = buildGlbPartMetadata(object, cancellation);
+        const auto metadata = buildGlbPartMetadata(object, cancellation, snapshot);
         for (const auto part : metadata.triangleParts) {
             checkBatch();
             // Qt uses FLOAT scalars and each part index must be exactly representable.

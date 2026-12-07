@@ -5,6 +5,8 @@
 #include "Cancellation.h"
 #include <cstdint>
 #include <dust3d/base/object.h>
+#include <dust3d/base/snapshot.h>
+#include <dust3d/base/string.h>
 #include <json/json.hpp>
 #include <limits>
 
@@ -20,23 +22,35 @@ struct GlbPartMetadata {
 };
 
 /// Build the part table in triangle order. An unknown owner gets a shared empty-ID row.
-inline GlbPartMetadata buildGlbPartMetadata(const Object& object, const Dust3DCancellationToken* cancellation)
+inline GlbPartMetadata buildGlbPartMetadata(const Object& object, const Dust3DCancellationToken* cancellation, const Snapshot* snapshot = nullptr)
 {
     if (object.triangleComponentIds.size() != object.triangles.size()
         || object.triangles.size() > std::numeric_limits<uint32_t>::max())
         return {};
 
     GlbPartMetadata result;
-    std::map<Uuid, uint32_t> indices;
+    std::map<std::string, uint32_t> indices;
+    const bool hasExactKeys = object.triangleComponentKeys.size() == object.triangles.size();
     result.triangleParts.reserve(object.triangles.size());
-    for (const auto& id : object.triangleComponentIds) {
-        if (result.triangleParts.size() % 256 == 0)
+    for (size_t triangle = 0; triangle < object.triangles.size(); ++triangle) {
+        if (triangle % 256 == 0)
             checkCancellation(cancellation);
-        const auto [entry, inserted] = indices.try_emplace(id, static_cast<uint32_t>(result.parts.size()));
+        const auto& id = object.triangleComponentIds[triangle];
+        const std::string exactKey = hasExactKeys ? object.triangleComponentKeys[triangle] : std::string();
+        const auto key = exactKey.empty() && !id.isNull() ? id.toString() : exactKey;
+        const auto [entry, inserted] = indices.try_emplace(key, static_cast<uint32_t>(result.parts.size()));
         if (inserted) {
-            const auto name = object.componentNames.find(id);
-            result.parts.push_back({ id.isNull() ? std::string() : id.toString(),
-                name == object.componentNames.end() ? std::string() : name->second });
+            std::string label;
+            if (snapshot && !key.empty()) {
+                const auto component = snapshot->components.find(key);
+                if (component != snapshot->components.end())
+                    label = String::valueOrEmpty(component->second, "name");
+            } else {
+                const auto name = object.componentNames.find(id);
+                if (name != object.componentNames.end())
+                    label = name->second;
+            }
+            result.parts.push_back({ key, std::move(label) });
         }
         result.triangleParts.push_back(entry->second);
     }

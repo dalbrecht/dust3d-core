@@ -202,6 +202,10 @@ void rejectsLatentRigHollowAndHiddenClips()
     snapshot.edges[edge]["boneName"] = "Root";
     reject(archive(snapshot));
 
+    auto garment = makeSnapshot();
+    garment.components[component]["wrapBindTo"] = component;
+    reject(archive(garment));
+
     const auto blank = makeSnapshot();
     reject(archive(blank, false, false,
         "</animations><animations><animation id='{00000000-0000-4000-8000-000000000020}' name='Hidden'/>"));
