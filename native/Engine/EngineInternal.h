@@ -64,6 +64,8 @@ namespace native {
     inline constexpr auto untexturedSurfacePreviewWarning = "Untextured preview: image textures and procedural surface details are not yet displayed.";
     std::unique_ptr<Snapshot> readDocument(const uint8_t* bytes, size_t size, std::string& warning,
         DocumentAssetObserver* observer = nullptr, ImportedModels* imports = nullptr, bool canReadEmptyGeometry = false);
+    // Reject authored clips and ambiguous XML before snapshot conversion can omit them.
+    std::unique_ptr<Snapshot> readStaticGlbDocument(const uint8_t* bytes, size_t size, std::string& warning);
     /// Archive/snapshot inspection only: validate model declarations but never decode
     /// embedded GLB or return a generation-ready imported context. No engine generation.
     /// Observer spans remain archive-borrowed. Throws original DocumentError/parser errors.

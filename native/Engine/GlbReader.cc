@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "GlbReader.h"
 #include "EngineInternal.h"
+#include "GlbContainer.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -14,7 +15,6 @@ namespace native {
     namespace {
         using Json = nlohmann::json;
         constexpr size_t maximumInput = 64 * 1024 * 1024;
-        constexpr size_t maximumJson = 1024 * 1024;
         constexpr size_t maximumVertices = 250000;
         constexpr size_t maximumFaces = 500000;
         constexpr double maximumCoordinate = std::numeric_limits<long>::max() / 100000.0 < 1000000.0 ? std::numeric_limits<long>::max() / 100000.0 - 1 : 1000000.0;
@@ -170,14 +170,14 @@ namespace native {
                 }
                 return { storage.bytes + offset, count, stride, component, normalized };
             }
-            double floating(const Accessor& values, size_t index, size_t axis) const
+            double floating(const Accessor& values, size_t index, size_t axis, double magnitude = maximumCoordinate) const
             {
                 if (values.componentType != 5126 || values.normalized)
                     unsupported("this attribute requires unnormalized float components");
                 const uint32_t bits = word(values.bytes + index * values.stride + axis * 4);
                 float result;
                 std::memcpy(&result, &bits, sizeof(result));
-                if (!std::isfinite(result) || std::abs(result) > maximumCoordinate)
+                if (!std::isfinite(result) || std::abs(result) > magnitude)
                     invalid("nonfinite or out-of-range attribute");
                 return result;
             }
@@ -383,6 +383,20 @@ namespace native {
             const auto& primitives = mesh.at("primitives");
             if (!primitives.is_array() || primitives.empty())
                 invalid("mesh has no primitives");
+            const auto partTableSize = [&] {
+                if (!mesh.count("extras") || !mesh.at("extras").is_object() || !mesh.at("extras").count("dust3dParts"))
+                    invalid("Dust3D part attribute requires a part table");
+                const auto& table = mesh.at("extras").at("dust3dParts");
+                if (!table.is_array())
+                    invalid("Dust3D part table must be an array");
+                for (const auto& entry : table) {
+                    if (!entry.is_object() || !entry.count("id") || !entry.at("id").is_string()
+                        || !entry.count("name") || !entry.at("name").is_string())
+                        invalid("Dust3D part rows require a string ID and name");
+                }
+                return table.size();
+            };
+            std::optional<size_t> partCount;
             GlbAsset result;
             std::optional<size_t> selectedMaterial;
             bool firstPrimitive = true;
@@ -399,10 +413,25 @@ namespace native {
                 const auto& attributes = primitive.at("attributes");
                 object(attributes);
                 for (auto it = attributes.begin(); it != attributes.end(); ++it) {
-                    if (it.key() != "POSITION" && it.key() != "NORMAL" && it.key() != "TEXCOORD_0" && it.key() != "COLOR_0")
+                    if (it.key() != "POSITION" && it.key() != "NORMAL" && it.key() != "TEXCOORD_0" && it.key() != "COLOR_0" && it.key() != "_PART")
                         unsupported("unsupported vertex attribute: " + it.key());
                 }
                 const auto positions = decoder.accessor(number(attributes.at("POSITION")), "VEC3", maximumVertices);
+                if (attributes.count("_PART")) {
+                    if (!partCount)
+                        partCount = partTableSize();
+                    const auto parts = decoder.accessor(number(attributes.at("_PART")), "SCALAR", maximumVertices);
+                    if (parts.count != positions.count)
+                        invalid("part index and position counts differ");
+                    // Static exporters use exactly representable float component IDs.
+                    // Geometry import validates this metadata without assigning authoring roles.
+                    constexpr double maximumPartIndex = uint32_t { 1 } << std::numeric_limits<float>::digits;
+                    for (size_t index = 0; index < parts.count; ++index) {
+                        const double part = decoder.floating(parts, index, 0, maximumPartIndex);
+                        if (part < 0 || std::floor(part) != part || part >= static_cast<double>(*partCount))
+                            invalid("part index does not resolve to a Dust3D part row");
+                    }
+                }
                 const size_t base = result.model.vertices.size();
                 if (positions.count > maximumVertices - base)
                     limit("total vertex count exceeds budget");
@@ -548,7 +577,7 @@ namespace native {
             if (type == 0x4e4f534a) {
                 if (json || offset != 20 || !length)
                     invalid("JSON must be the first and only JSON chunk");
-                if (length > maximumJson)
+                if (length > maximumGlbJsonBytes)
                     limit("JSON exceeds 1 MiB");
                 json = bytes + offset;
                 jsonSize = length;

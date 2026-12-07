@@ -44,6 +44,7 @@ add_library(dust3d_engine STATIC
     native/Engine/ObjDocument.cc
     native/Engine/ObjGeometryPlan.cc
     native/Engine/ObjExportBridge.cc
+    native/Engine/GlbExportBridge.cc
     native/Engine/FbxExportBridge.cc
     native/Engine/FbxBakedMaterial.cc
     native/Engine/PngEncoding.cc
@@ -436,6 +437,15 @@ if(BUILD_TESTING)
     target_link_libraries(dust3d_obj_document_tests PRIVATE dust3d_engine)
     add_test(NAME obj_document_contracts COMMAND dust3d_obj_document_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/core/fixtures)
     set_tests_properties(obj_document_contracts PROPERTIES TIMEOUT 60)
+    add_executable(dust3d_glb_container_tests tests/core/glb_container_tests.cc)
+    target_include_directories(dust3d_glb_container_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME glb_container_contracts COMMAND dust3d_glb_container_tests)
+    set_tests_properties(glb_container_contracts PROPERTIES TIMEOUT 30)
+    add_executable(dust3d_glb_static_export_tests tests/core/glb_static_export_tests.cc)
+    target_include_directories(dust3d_glb_static_export_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} third_party)
+    target_link_libraries(dust3d_glb_static_export_tests PRIVATE dust3d_engine)
+    add_test(NAME glb_static_export_contracts COMMAND dust3d_glb_static_export_tests)
+    set_tests_properties(glb_static_export_contracts PROPERTIES TIMEOUT 60)
     add_executable(dust3d_obj_export_api_tests tests/core/obj_export_api_tests.cc)
     target_link_libraries(dust3d_obj_export_api_tests PRIVATE dust3d_engine)
     add_test(NAME obj_export_api_contracts COMMAND dust3d_obj_export_api_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/core/fixtures)
