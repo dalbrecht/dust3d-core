@@ -370,7 +370,7 @@ namespace native {
                 limit("embedded image exceeds 16 MiB");
             result.image = GlbEncodedImage { mime, { storage.bytes, storage.bytes + storage.size } };
         }
-        GlbAsset decode(const Json& document, const uint8_t* binary, size_t binarySize)
+        GlbAsset decode(const Json& document, const uint8_t* binary, size_t binarySize, GlbGeometryMode geometryMode)
         {
             validateScene(document);
             Decoder decoder(document, binary, binarySize);
@@ -387,6 +387,10 @@ namespace native {
             std::optional<size_t> selectedMaterial;
             bool firstPrimitive = true;
             bool hasVertexColors = false;
+            std::map<std::pair<size_t, size_t>, size_t> canonicalPositions;
+            std::map<size_t, std::vector<Vector3>> indexedPositions;
+            size_t remainingIndexedPositions = 4 * maximumVertices;
+            size_t remainingIndexedAttributes = 8 * maximumVertices;
             for (const auto& primitive : primitives) {
                 object(primitive);
                 if (optionalNumber(primitive, "mode", 4) != 4 || primitive.count("targets"))
@@ -402,13 +406,39 @@ namespace native {
                     if (it.key() != "POSITION" && it.key() != "NORMAL" && it.key() != "TEXCOORD_0" && it.key() != "COLOR_0")
                         unsupported("unsupported vertex attribute: " + it.key());
                 }
-                const auto positions = decoder.accessor(number(attributes.at("POSITION")), "VEC3", maximumVertices);
+                const auto positionAccessor = number(attributes.at("POSITION"));
+                const auto positions = decoder.accessor(positionAccessor, "VEC3", maximumVertices);
+                const bool indexedOutput = geometryMode == GlbGeometryMode::originalIndexed;
                 const size_t base = result.model.vertices.size();
-                if (positions.count > maximumVertices - base)
-                    limit("total vertex count exceeds budget");
-                for (size_t index = 0; index < positions.count; ++index)
-                    result.model.vertices.emplace_back(decoder.floating(positions, index, 0), decoder.floating(positions, index, 1), decoder.floating(positions, index, 2));
-                std::vector<Vector3> normals(positions.count);
+                const auto readPosition = [&](size_t index) {
+                    return Vector3(decoder.floating(positions, index, 0), decoder.floating(positions, index, 1), decoder.floating(positions, index, 2));
+                };
+                const std::vector<Vector3>* cachedPositions = nullptr;
+                if (indexedOutput) {
+                    const auto [entry, inserted] = indexedPositions.try_emplace(positionAccessor);
+                    if (inserted) {
+                        if (positions.count > remainingIndexedPositions)
+                            limit("distinct OBJ position decoding exceeds budget");
+                        remainingIndexedPositions -= positions.count;
+                        entry->second.reserve(positions.count);
+                        for (size_t index = 0; index < positions.count; ++index)
+                            entry->second.push_back(readPosition(index));
+                    }
+                    cachedPositions = &entry->second;
+                    const size_t attributeRows = positions.count * (attributes.count("NORMAL") + attributes.count("TEXCOORD_0") + attributes.count("COLOR_0"));
+                    if (attributeRows > remainingIndexedAttributes)
+                        limit("OBJ attribute decoding exceeds budget");
+                    remainingIndexedAttributes -= attributeRows;
+                } else {
+                    if (positions.count > maximumVertices - base)
+                        limit("total vertex count exceeds budget");
+                    for (size_t index = 0; index < positions.count; ++index)
+                        result.model.vertices.push_back(readPosition(index));
+                }
+                const auto& positionAt = [&](size_t index) -> const Vector3& {
+                    return indexedOutput ? cachedPositions->at(index) : result.model.vertices[base + index];
+                };
+                std::vector<Vector3> normals(attributes.count("NORMAL") ? positions.count : 0);
                 if (attributes.count("NORMAL")) {
                     const auto values = decoder.accessor(number(attributes.at("NORMAL")), "VEC3", maximumVertices);
                     if (values.count != positions.count)
@@ -428,7 +458,7 @@ namespace native {
                     for (size_t index = 0; index < values.count; ++index)
                         uvs.emplace_back(decoder.floating(values, index, 0), decoder.floating(values, index, 1));
                 }
-                std::vector<Color> colors(positions.count, Color(1, 1, 1, 1));
+                std::vector<Color> colors(!indexedOutput || attributes.count("COLOR_0") ? positions.count : 0, Color(1, 1, 1, 1));
                 if (attributes.count("COLOR_0")) {
                     hasVertexColors = true;
                     const size_t index = number(attributes.at("COLOR_0"));
@@ -466,31 +496,32 @@ namespace native {
                 if (indices.size() / 3 > maximumFaces - result.model.faces.size())
                     limit("total triangle count exceeds budget");
                 const size_t firstFace = result.model.faces.size();
+                const bool synthesizeFlatNormals = geometryMode == GlbGeometryMode::renderable && !attributes.count("NORMAL");
                 std::vector<Vector3> faceNormals;
-                if (!attributes.count("NORMAL")) {
+                if (synthesizeFlatNormals) {
                     if (indices.size() > maximumVertices - base)
                         limit("flat-normal corner expansion exceeds vertex budget");
                     faceNormals.reserve(indices.size() / 3);
                 }
                 for (size_t index = 0; index < indices.size(); index += 3) {
                     const size_t a = indices[index], b = indices[index + 1], c = indices[index + 2];
-                    const auto normal = Vector3::crossProduct(result.model.vertices[base + b] - result.model.vertices[base + a], result.model.vertices[base + c] - result.model.vertices[base + a]);
+                    const auto normal = Vector3::crossProduct(positionAt(b) - positionAt(a), positionAt(c) - positionAt(a));
                     if (normal.length() < 1e-12)
                         invalid("degenerate triangle");
                     result.model.faces.push_back({ base + a, base + b, base + c });
-                    if (!attributes.count("NORMAL"))
+                    if (synthesizeFlatNormals)
                         faceNormals.push_back(normal.normalized());
                     result.model.triangleCornerUvs.push_back(std::nullopt);
                     if (!uvs.empty()) {
                         const std::array<Vector2, 3> corners { uvs[a], uvs[b], uvs[c] };
                         result.model.triangleCornerUvs.back() = corners;
-                        const std::array<PositionKey, 3> key { PositionKey(result.model.vertices[base + a]), PositionKey(result.model.vertices[base + b]), PositionKey(result.model.vertices[base + c]) };
+                        const std::array<PositionKey, 3> key { PositionKey(positionAt(a)), PositionKey(positionAt(b)), PositionKey(positionAt(c)) };
                         // Retain the inherited lookup for legacy consumers; parallel
                         // corners are authoritative when source positions coincide.
                         result.model.triangleUvs.emplace(key, corners);
                     }
                 }
-                if (!attributes.count("NORMAL")) {
+                if (synthesizeFlatNormals) {
                     // glTF requires flat normals when NORMAL is absent. Shared indexed
                     // corners must split so adjacent faces cannot smooth each other.
                     std::vector<Vector3> flatVertices;
@@ -513,8 +544,36 @@ namespace native {
                     normals = std::move(flatNormals);
                     colors = std::move(flatColors);
                 }
-                result.model.vertexNormals.insert(result.model.vertexNormals.end(), normals.begin(), normals.end());
-                result.model.vertexColors.insert(result.model.vertexColors.end(), colors.begin(), colors.end());
+                if (indexedOutput) {
+                    // Match preview bounds by retaining all authored-normal positions
+                    // and only referenced positions when normals would be synthesized.
+                    const auto retain = [&](size_t sourceIndex) {
+                        const auto [alias, inserted] = canonicalPositions.try_emplace(
+                            std::pair { positionAccessor, sourceIndex }, result.model.vertices.size());
+                        if (inserted) {
+                            if (result.model.vertices.size() == maximumVertices)
+                                limit("total canonical vertex count exceeds budget");
+                            result.model.vertices.push_back(positionAt(sourceIndex));
+                            result.model.vertexColors.push_back(colors.empty() ? Color(1, 1, 1, 1) : colors[sourceIndex]);
+                        }
+                        return alias->second;
+                    };
+                    if (attributes.count("NORMAL")) {
+                        for (size_t index = 0; index < positions.count; ++index)
+                            retain(index);
+                    } else {
+                        std::sort(indices.begin(), indices.end());
+                        const auto uniqueEnd = std::unique(indices.begin(), indices.end());
+                        for (auto index = indices.begin(); index != uniqueEnd; ++index)
+                            retain(*index);
+                    }
+                    for (size_t faceIndex = firstFace; faceIndex < result.model.faces.size(); ++faceIndex)
+                        for (auto& vertex : result.model.faces[faceIndex])
+                            vertex = canonicalPositions.at({ positionAccessor, vertex - base });
+                } else {
+                    result.model.vertexNormals.insert(result.model.vertexNormals.end(), normals.begin(), normals.end());
+                    result.model.vertexColors.insert(result.model.vertexColors.end(), colors.begin(), colors.end());
+                }
             }
             // An empty color array lets the inherited generator retain part colors.
             // Mixed primitives need aligned white defaults only when colors are present.
@@ -526,7 +585,7 @@ namespace native {
             return result;
         }
     }
-    GlbAsset readGlb(const uint8_t* bytes, size_t size)
+    GlbAsset readGlb(const uint8_t* bytes, size_t size, GlbGeometryMode geometryMode)
     {
         if (size > maximumInput)
             limit("input exceeds 64 MiB");
@@ -563,7 +622,7 @@ namespace native {
         if (!json || !binary)
             invalid("JSON and BIN chunks are required");
         try {
-            return decode(parseJson(json, jsonSize), binary, binarySize);
+            return decode(parseJson(json, jsonSize), binary, binarySize, geometryMode);
         } catch (const Json::exception& cause) {
             invalid(std::string("invalid JSON or schema: ") + cause.what());
         }

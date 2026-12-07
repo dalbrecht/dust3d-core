@@ -1804,16 +1804,6 @@ void MeshGenerator::setSmoothShadingThresholdAngleDegrees(float degrees)
 
 void MeshGenerator::postprocessObject(Object* object)
 {
-    std::vector<Vector3> combinedFacesNormals;
-    for (const auto& face : object->triangles) {
-        combinedFacesNormals.push_back(Vector3::normal(
-            object->vertices[face[0]],
-            object->vertices[face[1]],
-            object->vertices[face[2]]));
-    }
-
-    object->triangleNormals = combinedFacesNormals;
-
     object->vertexColors.resize(object->vertices.size(), Color::createWhite());
     object->vertexSmoothCutoffDegrees.resize(object->vertices.size(), 0.0f);
     for (size_t i = 0; i < object->vertices.size(); ++i) {
@@ -1831,6 +1821,17 @@ void MeshGenerator::postprocessObject(Object* object)
             continue;
         object->vertexColors[i] = findObjectNode->second.color;
         object->vertexSmoothCutoffDegrees[i] = findObjectNode->second.smoothCutoffDegrees;
+    }
+
+    if (!m_generateNormals)
+        return;
+
+    object->triangleNormals.reserve(object->triangles.size());
+    for (const auto& face : object->triangles) {
+        object->triangleNormals.push_back(Vector3::normal(
+            object->vertices[face[0]],
+            object->vertices[face[1]],
+            object->vertices[face[2]]));
     }
 
     std::vector<std::vector<Vector3>> triangleVertexNormals;

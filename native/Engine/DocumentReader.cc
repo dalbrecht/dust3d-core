@@ -135,8 +135,14 @@ namespace native {
         }
     }
 
-    static std::unique_ptr<Snapshot> readDocumentInternal(const uint8_t* bytes, size_t size, std::string& warning, DocumentAssetObserver* observer, ImportedModels* imports, bool canReadEmptyGeometry, bool metadataOnly, AnimationSelection* animation = nullptr)
+    enum class DocumentReadPurpose { preview,
+        metadata,
+        originalObj };
+
+    static std::unique_ptr<Snapshot> readDocumentInternal(const uint8_t* bytes, size_t size, std::string& warning, DocumentAssetObserver* observer, ImportedModels* imports, bool canReadEmptyGeometry, DocumentReadPurpose purpose, AnimationSelection* animation = nullptr)
     {
+        const bool metadataOnly = purpose == DocumentReadPurpose::metadata;
+        const bool originalObj = purpose == DocumentReadPurpose::originalObj;
         if (!bytes || !size)
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Choose a nonempty .ds3 document.");
         if (size > 256 * 1024 * 1024)
@@ -166,6 +172,7 @@ namespace native {
         std::set<std::string> names;
         std::vector<ModelAssetView> modelAssets;
         size_t modelCount = 0;
+        bool hasArchivedImages = false;
         std::string modelName;
         for (auto* item = root->first_node(); item; item = item->next_sibling()) {
             const auto name = String::trimmed(requiredAttribute(item, "name"));
@@ -186,7 +193,9 @@ namespace native {
                 if (imports)
                     modelAssets.push_back({ name, bytes + binaryOffset + offset, itemSize });
             } else if (type == "asset" && name.compare(0, 7, "images/") == 0) {
-                warning = untexturedImagePreviewWarning;
+                hasArchivedImages = true;
+                if (!originalObj)
+                    warning = untexturedImagePreviewWarning;
             }
             if (observer && type != "model") {
                 observer->item(type, name, bytes + binaryOffset + offset, itemSize);
@@ -210,24 +219,42 @@ namespace native {
         loadSnapshotFromXmlString(snapshot.get(), reinterpret_cast<char*>(modelBytes.data()), SnapshotXmlMode::NativeExecution);
         resolveSnapshotReferences(*snapshot);
         validateSnapshot(*snapshot, imports != nullptr || metadataOnly, canReadEmptyGeometry);
-        for (const auto& component : snapshot->components) {
-            if (!String::valueOrEmpty(component.second, "colorImageId").empty()
+        const bool surfaceDetails = std::any_of(snapshot->components.begin(), snapshot->components.end(), [](const auto& component) {
+            return !String::valueOrEmpty(component.second, "colorImageId").empty()
                 || !String::valueOrEmpty(component.second, "wrapPattern").empty()
-                || !String::valueOrEmpty(component.second, "wrapWrinkles").empty())
-                warning = untexturedSurfacePreviewWarning;
-        }
+                || !String::valueOrEmpty(component.second, "wrapWrinkles").empty();
+        });
+        if (!originalObj && surfaceDetails)
+            warning = untexturedSurfacePreviewWarning;
         if (imports)
             imports->load(*snapshot, modelAssets, warning);
+        if (originalObj) {
+            const bool componentColors = std::any_of(snapshot->components.begin(), snapshot->components.end(), [](const auto& component) {
+                return !String::valueOrEmpty(component.second, "color").empty();
+            });
+            const bool partMaterials = std::any_of(snapshot->parts.begin(), snapshot->parts.end(), [](const auto& part) {
+                return !String::valueOrEmpty(part.second, "color").empty()
+                    || !String::valueOrEmpty(part.second, "metallic").empty()
+                    || !String::valueOrEmpty(part.second, "roughness").empty()
+                    || !String::valueOrEmpty(part.second, "emissive").empty();
+            });
+            if (hasArchivedImages || surfaceDetails || componentColors || partMaterials || (imports && imports->hasGeometry()))
+                warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted.";
+        }
         return snapshot;
     }
 
     std::unique_ptr<Snapshot> readDocument(const uint8_t* bytes, size_t size, std::string& warning, DocumentAssetObserver* observer, ImportedModels* imports, bool canReadEmptyGeometry)
     {
-        return readDocumentInternal(bytes, size, warning, observer, imports, canReadEmptyGeometry, false);
+        return readDocumentInternal(bytes, size, warning, observer, imports, canReadEmptyGeometry, DocumentReadPurpose::preview);
+    }
+    std::unique_ptr<Snapshot> readDocumentForOriginalObj(const uint8_t* bytes, size_t size, std::string& warning, ImportedModels& imports)
+    {
+        return readDocumentInternal(bytes, size, warning, nullptr, &imports, false, DocumentReadPurpose::originalObj);
     }
     std::unique_ptr<Snapshot> readDocumentMetadata(const uint8_t* bytes, size_t size, std::string& warning, DocumentAssetObserver* observer)
     {
-        return readDocumentInternal(bytes, size, warning, observer, nullptr, true, true);
+        return readDocumentInternal(bytes, size, warning, observer, nullptr, true, DocumentReadPurpose::metadata);
     }
 
     std::map<std::string, std::string> readSelectedAnimationMetadata(
@@ -251,7 +278,7 @@ namespace native {
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Invalid or duplicate selected animation identity.");
         }
         std::string warning;
-        (void)readDocumentInternal(bytes, size, warning, nullptr, nullptr, true, true, &animation);
+        (void)readDocumentInternal(bytes, size, warning, nullptr, nullptr, true, DocumentReadPurpose::metadata, &animation);
         if (authoredRigType)
             *authoredRigType = std::move(animation.rigType);
         return std::move(animation.records);
