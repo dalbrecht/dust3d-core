@@ -629,6 +629,8 @@ SourceTextureMipBakeResult SourceTextureBaker::bakeMipChain(const SourceUvAtlas&
                 if (std::abs(expected.x() - triangle.packedUvs[corner].x()) > 1e-7 || std::abs(expected.y() - triangle.packedUvs[corner].y()) > 1e-7)
                     invalid("Procedural mip atlas UVs do not match the packed source");
             }
+            if (!allKnownTrianglesHaveOwner)
+                continue;
             bool hasOwner = false;
             for (const auto& chart : charts) {
                 work.step();
