@@ -194,11 +194,17 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
                 if (cornerColors && object.triangleVertexColors[face])
                     color = (*object.triangleVertexColors[face])[corner];
                 hasTransparency |= color.alpha() < 1;
+                const auto linear = [](double channel) {
+                    return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+                };
                 for (auto channel : { color.red(), color.green(), color.blue(), color.alpha() }) {
                     if (!std::isfinite(channel) || channel < 0 || channel > 1)
                         throw std::invalid_argument("Invalid GLB color");
-                    appendFloat(static_cast<float>(channel));
                 }
+                appendFloat(static_cast<float>(linear(color.red())));
+                appendFloat(static_cast<float>(linear(color.green())));
+                appendFloat(static_cast<float>(linear(color.blue())));
+                appendFloat(static_cast<float>(color.alpha()));
             }
         }
         addAttribute("COLOR_0", "VEC4", offset);

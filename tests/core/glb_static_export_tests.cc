@@ -312,7 +312,7 @@ void staticGeometryAndAtomicPreparation()
     object.triangleComponentIds = { b, a, b, {} };
     const std::string shield = u8"shield \"\\\n雪 \U0001F6E1";
     object.componentNames = { { a, "vest @armor/2" }, { b, shield } };
-    object.vertexColors = { { 1, 0, 0, .5 }, { 0, 1, 0 }, { 0, 0, 1 } };
+    object.vertexColors = { { .5, 0, 0, .5 }, { 0, 1, 0 }, { 0, 0, 1 } };
     const dust3d::ProceduralTriangleUv procedural { a,
         { dust3d::Vector2(.125, .25), dust3d::Vector2(.75, .25), dust3d::Vector2(.125, .5) }, std::nullopt };
     object.triangleProceduralUvs.resize(object.triangles.size(), procedural);
@@ -334,6 +334,9 @@ void staticGeometryAndAtomicPreparation()
     require(attributes.count("COLOR_0") == 1, "Vertex color missing");
     require(attributes.count("TEXCOORD_0"), "Procedural UVs must be exported");
     const auto uvRoundTrip = dust3d::native::readGlb(bytes.data(), bytes.size());
+    require(std::abs(uvRoundTrip.model.vertexColors.front().red() - .214041) < .000001
+            && uvRoundTrip.model.vertexColors.front().alpha() == .5,
+        "Procedural midtones become linear while alpha stays unchanged");
     size_t triangleIndex = 0;
     for (const auto& triangle : uvRoundTrip.model.triangleCornerUvs) {
         const bool mapped = ++triangleIndex < object.triangles.size();

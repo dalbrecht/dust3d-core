@@ -1033,7 +1033,9 @@ typedef struct Dust3DGlbExportOptions {
 /** Generate original static procedural triangles and encode an owned GLB container.
  * Imports, authored rigs and bone assignments, clips, textures, surface effects,
  * nondefault material channels and non-solid hollow thickness reject.
- * Default material factors and available authored vertex or corner RGBA are retained.
+ * Procedural sRGB colors are encoded as linear GLB RGB with unchanged alpha.
+ * Mixed UV coverage uses the UV origin for unmapped corners.
+ * Valid exports with more than 250,000 expanded positions exceed the Core import vertex limit.
  * @param bytes Complete readable archive borrowed until return.
  * @param size Archive byte count, at most 64 MiB.
  * @param options Required correctly sized options, borrowed until return.

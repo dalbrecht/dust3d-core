@@ -383,8 +383,9 @@ namespace native {
             const auto& primitives = mesh.at("primitives");
             if (!primitives.is_array() || primitives.empty())
                 invalid("mesh has no primitives");
-            size_t partCount = 0;
-            if (mesh.count("extras") && mesh.at("extras").is_object() && mesh.at("extras").count("dust3dParts")) {
+            const auto partTableSize = [&] {
+                if (!mesh.count("extras") || !mesh.at("extras").is_object() || !mesh.at("extras").count("dust3dParts"))
+                    invalid("Dust3D part attribute requires a part table");
                 const auto& table = mesh.at("extras").at("dust3dParts");
                 if (!table.is_array())
                     invalid("Dust3D part table must be an array");
@@ -393,8 +394,9 @@ namespace native {
                         || !entry.count("name") || !entry.at("name").is_string())
                         invalid("Dust3D part rows require a string ID and name");
                 }
-                partCount = table.size();
-            }
+                return table.size();
+            };
+            std::optional<size_t> partCount;
             GlbAsset result;
             std::optional<size_t> selectedMaterial;
             bool firstPrimitive = true;
@@ -416,6 +418,8 @@ namespace native {
                 }
                 const auto positions = decoder.accessor(number(attributes.at("POSITION")), "VEC3", maximumVertices);
                 if (attributes.count("_PART")) {
+                    if (!partCount)
+                        partCount = partTableSize();
                     const auto parts = decoder.accessor(number(attributes.at("_PART")), "SCALAR", maximumVertices);
                     if (parts.count != positions.count)
                         invalid("part index and position counts differ");
@@ -424,7 +428,7 @@ namespace native {
                     constexpr double maximumPartIndex = uint32_t { 1 } << std::numeric_limits<float>::digits;
                     for (size_t index = 0; index < parts.count; ++index) {
                         const double part = decoder.floating(parts, index, 0, maximumPartIndex);
-                        if (part < 0 || std::floor(part) != part || part >= static_cast<double>(partCount))
+                        if (part < 0 || std::floor(part) != part || part >= static_cast<double>(*partCount))
                             invalid("part index does not resolve to a Dust3D part row");
                     }
                 }
