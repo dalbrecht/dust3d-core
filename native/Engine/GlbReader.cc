@@ -370,7 +370,7 @@ namespace native {
                 limit("embedded image exceeds 16 MiB");
             result.image = GlbEncodedImage { mime, { storage.bytes, storage.bytes + storage.size } };
         }
-        GlbAsset decode(const Json& document, const uint8_t* binary, size_t binarySize)
+        GlbAsset decode(const Json& document, const uint8_t* binary, size_t binarySize, GlbGeometryMode geometryMode)
         {
             validateScene(document);
             Decoder decoder(document, binary, binarySize);
@@ -466,8 +466,9 @@ namespace native {
                 if (indices.size() / 3 > maximumFaces - result.model.faces.size())
                     limit("total triangle count exceeds budget");
                 const size_t firstFace = result.model.faces.size();
+                const bool synthesizeFlatNormals = geometryMode == GlbGeometryMode::renderable && !attributes.count("NORMAL");
                 std::vector<Vector3> faceNormals;
-                if (!attributes.count("NORMAL")) {
+                if (synthesizeFlatNormals) {
                     if (indices.size() > maximumVertices - base)
                         limit("flat-normal corner expansion exceeds vertex budget");
                     faceNormals.reserve(indices.size() / 3);
@@ -478,7 +479,7 @@ namespace native {
                     if (normal.length() < 1e-12)
                         invalid("degenerate triangle");
                     result.model.faces.push_back({ base + a, base + b, base + c });
-                    if (!attributes.count("NORMAL"))
+                    if (synthesizeFlatNormals)
                         faceNormals.push_back(normal.normalized());
                     result.model.triangleCornerUvs.push_back(std::nullopt);
                     if (!uvs.empty()) {
@@ -490,7 +491,7 @@ namespace native {
                         result.model.triangleUvs.emplace(key, corners);
                     }
                 }
-                if (!attributes.count("NORMAL")) {
+                if (synthesizeFlatNormals) {
                     // glTF requires flat normals when NORMAL is absent. Shared indexed
                     // corners must split so adjacent faces cannot smooth each other.
                     std::vector<Vector3> flatVertices;
@@ -513,7 +514,8 @@ namespace native {
                     normals = std::move(flatNormals);
                     colors = std::move(flatColors);
                 }
-                result.model.vertexNormals.insert(result.model.vertexNormals.end(), normals.begin(), normals.end());
+                if (geometryMode == GlbGeometryMode::renderable)
+                    result.model.vertexNormals.insert(result.model.vertexNormals.end(), normals.begin(), normals.end());
                 result.model.vertexColors.insert(result.model.vertexColors.end(), colors.begin(), colors.end());
             }
             // An empty color array lets the inherited generator retain part colors.
@@ -526,7 +528,7 @@ namespace native {
             return result;
         }
     }
-    GlbAsset readGlb(const uint8_t* bytes, size_t size)
+    GlbAsset readGlb(const uint8_t* bytes, size_t size, GlbGeometryMode geometryMode)
     {
         if (size > maximumInput)
             limit("input exceeds 64 MiB");
@@ -563,7 +565,7 @@ namespace native {
         if (!json || !binary)
             invalid("JSON and BIN chunks are required");
         try {
-            return decode(parseJson(json, jsonSize), binary, binarySize);
+            return decode(parseJson(json, jsonSize), binary, binarySize, geometryMode);
         } catch (const Json::exception& cause) {
             invalid(std::string("invalid JSON or schema: ") + cause.what());
         }
