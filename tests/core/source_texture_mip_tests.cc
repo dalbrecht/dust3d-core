@@ -231,7 +231,10 @@ void proceduralIslandsRetainTheirOwnCollars()
     atlas.triangles.push_back(unmatched);
     legacy.triangleUvs = { unmatched.packedUvs };
     legacy.triangleUvKnown = { 1 };
-    rejects([&] { dust3d::SourceTextureBaker::bakeMipChain(atlas, inputs, options); }, dust3d::TextureBakeErrorCode::invalidInput);
+    const auto fallback = dust3d::SourceTextureBaker::bakeMipChain(atlas, inputs, options);
+    require(fallback.maximumSamplingLod == 0 && fallback.colorLevels.empty(), "Unproven ownership keeps only the base image");
+    require(!fallback.base.color.pixels.empty(), "An unproven mip island must retain the valid base bake");
+    require(fallback.hasUnprovenLegacyOwnership && *fallback.fallbackDiagnostic(), "Ownership fallback must explain the base-only result");
     atlas.triangles[0].packedUvs = { charts[0].map({ 0, 0 }), charts[0].map({ 1, 0 }), charts[0].map({ 0, 1 }) };
     legacy.triangleUvs[0] = atlas.triangles[0].packedUvs;
     require(dust3d::SourceTextureBaker::bakeMipChain(atlas, inputs, options).base.trianglePolicies[0].has_value(), "Matching known procedural triangles retain their policy");
