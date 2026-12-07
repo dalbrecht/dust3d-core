@@ -220,15 +220,21 @@ namespace native {
         if (additional > warning.max_size() - warning.size())
             limit("Source mip fallback diagnostic exceeds string capacity.");
         const size_t required = warning.size() + additional;
-        if (required > previousCapacity) {
-            auto planned = output;
-            charge(planned, required - previousCapacity);
+        if (required <= previousCapacity) {
+            if (!warning.empty())
+                warning += ' ';
+            warning += diagnostic;
+            return;
         }
-        if (!warning.empty())
-            warning += ' ';
-        warning += diagnostic;
-        if (warning.capacity() > previousCapacity)
-            charge(output, warning.capacity() - previousCapacity);
+        auto planned = output;
+        charge(planned, required - previousCapacity);
+        std::string combined = warning;
+        combined.reserve(required);
+        if (!combined.empty())
+            combined += ' ';
+        combined += diagnostic;
+        charge(output, combined.capacity() - previousCapacity);
+        warning.swap(combined);
     }
 
     void SourceBakedData::prepare(const Object& object, const Snapshot& snapshot, Dust3DMesh& geometry, const ImportedSurfaceData& sources)
