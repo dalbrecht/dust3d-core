@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "GlbReader.h"
 #include "EngineInternal.h"
+#include "GlbContainer.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -14,7 +15,6 @@ namespace native {
     namespace {
         using Json = nlohmann::json;
         constexpr size_t maximumInput = 64 * 1024 * 1024;
-        constexpr size_t maximumJson = 1024 * 1024;
         constexpr size_t maximumVertices = 250000;
         constexpr size_t maximumFaces = 500000;
         constexpr double maximumCoordinate = std::numeric_limits<long>::max() / 100000.0 < 1000000.0 ? std::numeric_limits<long>::max() / 100000.0 - 1 : 1000000.0;
@@ -577,7 +577,7 @@ namespace native {
             if (type == 0x4e4f534a) {
                 if (json || offset != 20 || !length)
                     invalid("JSON must be the first and only JSON chunk");
-                if (length > maximumJson)
+                if (length > maximumGlbJsonBytes)
                     limit("JSON exceeds 1 MiB");
                 json = bytes + offset;
                 jsonSize = length;

@@ -241,6 +241,22 @@ void rejectsAmbiguousStaticXmlAndLatentEyelids()
         require(!load(archiveXml(malformed), options, error) && error.status == DUST3D_STATUS_INVALID_DOCUMENT,
             "Ambiguous source was not rejected before snapshot conversion");
     };
+    const auto validArchive = archiveXml(xml);
+    std::string malformedHeader(validArchive.begin(), validArchive.end());
+    const auto firstLine = malformedHeader.find('\n');
+    const auto offsetPosition = malformedHeader.rfind(' ', firstLine) + 1;
+    const auto binaryOffset = std::stoul(malformedHeader.substr(offsetPosition, firstLine - offsetPosition));
+    const auto itemOffset = malformedHeader.find("offset=", firstLine);
+    const std::string duplicate = "offset='9' ";
+    require(itemOffset < binaryOffset, "Could not locate the model item offset");
+    malformedHeader.insert(itemOffset, duplicate);
+    auto replacementOffset = std::to_string(binaryOffset + duplicate.size());
+    require(replacementOffset.size() <= firstLine - offsetPosition, "Cannot preserve archive header width");
+    replacementOffset.insert(replacementOffset.begin(), firstLine - offsetPosition - replacementOffset.size(), '0');
+    malformedHeader.replace(offsetPosition, firstLine - offsetPosition, replacementOffset);
+    const std::vector<uint8_t> duplicateHeader(malformedHeader.begin(), malformedHeader.end());
+    require(!load(duplicateHeader, options, error) && error.status == DUST3D_STATUS_INVALID_DOCUMENT,
+        "Duplicate archive item offsets must be rejected");
     reject("</parts>", "<parts><part id='" + part + "' hollowThickness='.5' metallic='.5'/></parts>");
     reject("</components>", "<components><component id='" + component + "' colorImageId='hidden'/></components>");
     reject("</edges>", "<edges/>");

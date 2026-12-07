@@ -11,6 +11,8 @@
 
 namespace dust3d::native {
 
+inline constexpr size_t maximumGlbJsonBytes = 1024 * 1024;
+
 inline uint64_t glbPaddedSize(uint64_t chunkBytes)
 {
     return (chunkBytes + 3) & ~uint64_t { 3 };

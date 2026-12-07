@@ -192,6 +192,8 @@ namespace native {
         auto* root = xml.first_node("ds3");
         if (!root || xml.first_node() != root || root->next_sibling())
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "The archive must have a single ds3 root element.");
+        if (isStaticGlb)
+            validateUniqueAttributes(*root);
         std::set<std::string> names;
         std::vector<ModelAssetView> modelAssets;
         size_t modelCount = 0;

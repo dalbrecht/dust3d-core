@@ -219,7 +219,7 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
         { "nodes", Json::array({ { { "mesh", 0 } } }) }, { "meshes", Json::array({ mesh }) },
         { "buffers", Json::array({ { { "byteLength", binary.size() } } }) },
         { "bufferViews", views }, { "accessors", accessors }, { "materials", Json::array({ material }) } };
-    GlbJsonBuffer json(glbJsonByteLimit(binary.size(), maximumBytes), cancellation);
+    GlbJsonBuffer json(std::min(maximumGlbJsonBytes, glbJsonByteLimit(binary.size(), maximumBytes)), cancellation);
     std::ostream stream(&json);
     // Use the vendored compact serializer. Rethrow a write failure instead of continuing with a partial chunk.
     stream.exceptions(std::ios::badbit | std::ios::failbit);
