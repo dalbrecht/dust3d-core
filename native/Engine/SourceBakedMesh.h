@@ -14,6 +14,9 @@ namespace native {
         const ImportedSurfaceData& sources, Object& procedural, std::vector<size_t>& proceduralToRetained,
         const Dust3DCancellationToken* cancellation);
 
+    /// Preserve the ownership diagnostic and charge any growth of the retained warning.
+    void appendSourceMipFallbackWarning(std::string& warning, const char* diagnostic, RetainedPayloadBudget& output);
+
     class SourceBakedData {
     public:
         SourceBakedData(const Dust3DSourceBakeOptions& options, ImportedModels& imports, size_t maximumMipLevels = 1, bool preserveVertexColors = false);

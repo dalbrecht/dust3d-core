@@ -79,6 +79,13 @@ struct SourceTextureMipBakeResult {
     double maximumSamplingLod = 0;
     size_t payloadBytes = 0;
     size_t rasterSamples = 0;
+    bool hasUnprovenLegacyOwnership = false;
+    /// Returns a static diagnostic for an ownership fallback, otherwise an empty string.
+    /// The pointer remains valid for the program lifetime.
+    const char* fallbackDiagnostic() const noexcept
+    {
+        return hasUnprovenLegacyOwnership ? "Known procedural mip triangle has no single owning island; mipmaps are disabled." : "";
+    }
 };
 class SourceTextureBaker {
 public:

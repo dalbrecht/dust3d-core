@@ -231,7 +231,24 @@ void proceduralIslandsRetainTheirOwnCollars()
     atlas.triangles.push_back(unmatched);
     legacy.triangleUvs = { unmatched.packedUvs };
     legacy.triangleUvKnown = { 1 };
-    rejects([&] { dust3d::SourceTextureBaker::bakeMipChain(atlas, inputs, options); }, dust3d::TextureBakeErrorCode::invalidInput);
+    const auto fallback = dust3d::SourceTextureBaker::bakeMipChain(atlas, inputs, options);
+    require(fallback.maximumSamplingLod == 0 && fallback.colorLevels.empty(), "Unproven ownership keeps only the base image");
+    require(!fallback.base.color.pixels.empty(), "An unproven mip island must retain the valid base bake");
+    require(fallback.hasUnprovenLegacyOwnership && *fallback.fallbackDiagnostic(), "Ownership fallback must explain the base-only result");
+    auto repeatedAtlas = atlas;
+    auto repeatedLegacy = legacy;
+    repeatedAtlas.triangles.push_back(unmatched);
+    repeatedLegacy.triangleUvs.push_back(unmatched.packedUvs);
+    repeatedLegacy.triangleUvKnown.push_back(1);
+    auto bounded = options;
+    bounded.legacyAtlas = &repeatedLegacy;
+    bounded.bake.maximumRasterSamples = dust3d::SourceTextureBaker::bake(repeatedAtlas, inputs, options.bake).rasterSamples
+        + legacy.layouts.size();
+    require(dust3d::SourceTextureBaker::bakeMipChain(repeatedAtlas, inputs, bounded).maximumSamplingLod == 0,
+        "Known base-only results must not search for another island");
+    repeatedLegacy.triangleUvs[1][0] = { -1, 0 };
+    rejects([&] { dust3d::SourceTextureBaker::bakeMipChain(repeatedAtlas, inputs, bounded); }, dust3d::TextureBakeErrorCode::invalidInput);
+
     atlas.triangles[0].packedUvs = { charts[0].map({ 0, 0 }), charts[0].map({ 1, 0 }), charts[0].map({ 0, 1 }) };
     legacy.triangleUvs[0] = atlas.triangles[0].packedUvs;
     require(dust3d::SourceTextureBaker::bakeMipChain(atlas, inputs, options).base.trianglePolicies[0].has_value(), "Matching known procedural triangles retain their policy");
@@ -312,6 +329,9 @@ void legacyLayoutRoundingMatchesChartAdmission()
 int main()
 {
     try {
+        const dust3d::SourceTextureMipBakeResult originalLayout { {}, {}, {}, {}, {}, {}, 0., size_t { 42 }, size_t { 7 } };
+        require(originalLayout.payloadBytes == 42 && originalLayout.rasterSamples == 7 && !originalLayout.hasUnprovenLegacyOwnership,
+            "The fallback flag must preserve existing positional initializers");
         diagonalChartsAndTrilinearFootprints();
         oddDimensionsAndMapSemantics();
         neutralNormalAndUnknownAtlas();

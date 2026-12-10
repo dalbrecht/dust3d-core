@@ -211,6 +211,32 @@ namespace native {
         }
         m_legacy->validateVisuals(snapshot);
     }
+    void appendSourceMipFallbackWarning(std::string& warning, const char* diagnostic, RetainedPayloadBudget& output)
+    {
+        if (!diagnostic || !*diagnostic)
+            return;
+        const size_t previousCapacity = warning.capacity();
+        const size_t additional = std::char_traits<char>::length(diagnostic) + (warning.empty() ? 0 : 1);
+        if (additional > warning.max_size() - warning.size())
+            limit("Source mip fallback diagnostic exceeds string capacity.");
+        const size_t required = warning.size() + additional;
+        if (required <= previousCapacity) {
+            if (!warning.empty())
+                warning += ' ';
+            warning += diagnostic;
+            return;
+        }
+        auto planned = output;
+        charge(planned, required - previousCapacity);
+        std::string combined = warning;
+        combined.reserve(required);
+        if (!combined.empty())
+            combined += ' ';
+        combined += diagnostic;
+        charge(output, combined.capacity() - previousCapacity);
+        warning.swap(combined);
+    }
+
     void SourceBakedData::prepare(const Object& object, const Snapshot& snapshot, Dust3DMesh& geometry, const ImportedSurfaceData& sources)
     {
         checkCancellation(cancellation());
@@ -370,12 +396,14 @@ namespace native {
         // against the native aggregate instead of guessing STL growth behavior.
         bakeOptions.maximumPayloadBytes = maximumBytes;
         SourceTextureBakeResult result;
+        const char* mipFallbackDiagnostic = "";
         if (m_maximumMipLevels > 1) {
             SourceTextureMipBakeOptions mipOptions;
             mipOptions.bake = bakeOptions;
             mipOptions.maximumLevels = m_maximumMipLevels;
             mipOptions.legacyAtlas = &legacy;
             auto chain = SourceTextureBaker::bakeMipChain(atlas, inputs, mipOptions);
+            mipFallbackDiagnostic = chain.fallbackDiagnostic();
             maximumSamplingLod = chain.maximumSamplingLod;
             result = std::move(chain.base);
             mipLevels[0] = std::move(chain.colorLevels);
@@ -451,13 +479,14 @@ namespace native {
             for (const auto& image : levels)
                 charge(output, image.pixels.capacity());
         }
-        payloadBytes = output.usedBytes();
         const std::string obsolete = "Imported geometry preview: GLB materials, textures and transparency are not yet applied.";
         const auto notice = geometry.warning.find(obsolete);
         if (notice != std::string::npos)
             geometry.warning.erase(notice, obsolete.size());
         while (!geometry.warning.empty() && geometry.warning.back() == ' ')
             geometry.warning.pop_back();
+        appendSourceMipFallbackWarning(geometry.warning, mipFallbackDiagnostic, output);
+        payloadBytes = output.usedBytes();
         checkCancellation(cancellation());
         m_legacy.reset();
         m_imports = nullptr;
