@@ -69,6 +69,7 @@ add_library(dust3d_engine STATIC
     native/Engine/ImportedAssets.cc
     native/Engine/ImportedModels.cc
     native/Engine/GlbReader.cc
+    native/Engine/GlbScene.cc
     native/Engine/BakedMesh.cc
     native/Engine/Cancellation.cc
     native/Engine/UvMetadata.cc

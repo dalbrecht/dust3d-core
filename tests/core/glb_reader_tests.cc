@@ -205,8 +205,28 @@ void testRejectedDocumentMutations()
         { "/meshes/0/primitives/0/attributes/JOINTS_0", 0, DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/meshes/0/primitives/0/attributes/NORMAL", 0, DUST3D_STATUS_INVALID_DOCUMENT },
         { "/scene", 0, DUST3D_STATUS_INVALID_DOCUMENT },
-        { "/nodes", Json::array({ { { "mesh", 0 } }, { { "mesh", 0 } } }), DUST3D_STATUS_UNSUPPORTED_ASSET },
-        { "/nodes", Json::array({ { { "mesh", 1 } } }), DUST3D_STATUS_UNSUPPORTED_ASSET },
+        { "/meshes", nullptr, DUST3D_STATUS_UNSUPPORTED_ASSET },
+        { "/meshes", Json::array({ Json::object(), Json::object() }), DUST3D_STATUS_UNSUPPORTED_ASSET },
+        { "/nodes", Json::object({ { "mesh", 0 } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ 7 }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 1 } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", -1 } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", "0" } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "name", "empty" } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "skin", 0 } } }), DUST3D_STATUS_UNSUPPORTED_ASSET },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "weights", Json::array() } } }), DUST3D_STATUS_UNSUPPORTED_ASSET },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "children", 1 } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "children", Json::array({ 1 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "children", Json::array({ 0 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 } }, { { "children", Json::array({ 2 }) } }, { { "children", Json::array({ 1 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "children", Json::array({ 2 }) } }, { { "children", Json::array({ 2 }) } }, { { "mesh", 0 } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json(std::vector<Json>(10001, Json::object({ { "mesh", 0 } }))), DUST3D_STATUS_LIMIT_EXCEEDED },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "rotation", Json::array({ 0, 0, 0, 2 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "scale", Json::array({ 1, 0, 1 }) } } }), DUST3D_STATUS_UNSUPPORTED_ASSET },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "scale", Json::array({ 1, 1, 1 }) }, { "matrix", Json::array({ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "matrix", Json::array({ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "matrix", Json::array({ 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "scale", Json::array({ 1000000, 1, 1 }) }, { "translation", Json::array({ 1000000, 0, 0 }) } } }), DUST3D_STATUS_LIMIT_EXCEEDED },
         { "/nodes", Json::array({ { { "mesh", 0 }, { "translation", Json::array({ 0, 0 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/nodes", Json::array({ { { "mesh", 0 }, { "translation", Json::array({ "bad", 0, 0 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/nodes", Json::array({ { { "mesh", 0 }, { "translation", Json::array({ 1e20, 0, 0 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
@@ -223,8 +243,19 @@ void testRejectedDocumentMutations()
     auto document = Json::parse(triangleJson());
     document["nodes"] = Json::array({ { { "mesh", 0 } } });
     document["scenes"] = Json::array({ { { "nodes", Json::array({ 0 }) } }, { { "nodes", Json::array({ 0 }) } } });
-    rejects(fixture(document.dump(), triangleBinary()), DUST3D_STATUS_UNSUPPORTED_ASSET);
-    document["scenes"].erase(document["scenes"].begin() + 1);
+    for (const auto& scene : std::vector<Json> { Json::object(), { { "nodes", 0 } }, { { "nodes", Json::array({ 0, 0 }) } }, 4 }) {
+        document["scenes"][0] = scene;
+        rejects(fixture(document.dump(), triangleBinary()), DUST3D_STATUS_INVALID_DOCUMENT);
+    }
+    document["scenes"] = Json::array();
+    rejects(fixture(document.dump(), triangleBinary()), DUST3D_STATUS_INVALID_DOCUMENT);
+    document["scenes"] = Json::array({ { { "nodes", Json::array({ 1 }) } } });
+    document["nodes"] = Json::array({ { { "children", Json::array({ 1 }) } }, { { "mesh", 0 } } });
+    rejects(fixture(document.dump(), triangleBinary()), DUST3D_STATUS_INVALID_DOCUMENT);
+    document.erase("nodes");
+    rejects(fixture(document.dump(), triangleBinary()), DUST3D_STATUS_INVALID_DOCUMENT);
+    document["nodes"] = Json::array({ { { "mesh", 0 } } });
+    document["scenes"] = Json::array({ { { "nodes", Json::array({ 0 }) } } });
     auto bytes = fixture(document.dump(), triangleBinary());
     const auto result = dust3d::native::readGlb(bytes.data(), bytes.size());
     require(result.model.faces.size() == 1, "Single identity scene rejected");
@@ -232,6 +263,175 @@ void testRejectedDocumentMutations()
     replace(json, "\"buffer\":0", "\"buffer\":-0");
     bytes = fixture(json, triangleBinary());
     require(dust3d::native::readGlb(bytes.data(), bytes.size()).model.faces.size() == 1, "Nonnegative signed zero rejected");
+}
+void requireNear(const dust3d::Vector3& value, const dust3d::Vector3& expected, const std::string& message)
+{
+    const auto difference = value - expected;
+    if (!(std::abs(difference.x()) < 1e-6 && std::abs(difference.y()) < 1e-6 && std::abs(difference.z()) < 1e-6))
+        throw std::runtime_error(message + ": " + std::to_string(value.x()) + " " + std::to_string(value.y()) + " " + std::to_string(value.z()));
+}
+/// Positions and normals of the unit triangle (0,0,0) (1,0,0) (0,1,0) facing +Z, in face-corner order.
+void requireTriangle(const dust3d::native::GlbAsset& asset, size_t face, const std::array<dust3d::Vector3, 3>& positions,
+    const dust3d::Vector3& normal, const std::string& message)
+{
+    for (size_t corner = 0; corner < 3; ++corner) {
+        const size_t vertex = asset.model.faces.at(face).at(corner);
+        requireNear(asset.model.vertices.at(vertex), positions[corner], message + " position");
+        if (!asset.model.vertexNormals.empty())
+            requireNear(asset.model.vertexNormals.at(vertex), normal, message + " normal");
+    }
+}
+void testNodeTransforms()
+{
+    using Json = nlohmann::json;
+    using dust3d::Vector3;
+    const double root = std::sqrt(0.5);
+    struct Case {
+        const char* name;
+        Json node;
+        std::array<Vector3, 3> positions;
+        Vector3 normal;
+    };
+    // Expected values are worked out by hand as translation * rotation * scale.
+    const std::vector<Case> cases {
+        { "translation", { { "translation", { 1, 2, 3 } } }, { Vector3(1, 2, 3), Vector3(2, 2, 3), Vector3(1, 3, 3) }, Vector3(0, 0, 1) },
+        { "quarter turn about X", { { "rotation", { root, 0, 0, root } } }, { Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 0, 1) }, Vector3(0, -1, 0) },
+        { "quarter turn about Y", { { "rotation", { 0, root, 0, root } } }, { Vector3(0, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0) }, Vector3(1, 0, 0) },
+        { "combined order", { { "translation", { 5, 0, 0 } }, { "rotation", { 0, 0, root, root } }, { "scale", { 2, 3, 4 } } },
+            { Vector3(5, 0, 0), Vector3(5, 2, 0), Vector3(2, 0, 0) }, Vector3(0, 0, 1) },
+        { "equivalent matrix", { { "matrix", { 0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 4, 0, 5, 0, 0, 1 } } },
+            { Vector3(5, 0, 0), Vector3(5, 2, 0), Vector3(2, 0, 0) }, Vector3(0, 0, 1) },
+        // A mirror swaps the last two corners so the face keeps pointing along its normal.
+        { "reflection", { { "scale", { -1, 1, 1 } } }, { Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(-1, 0, 0) }, Vector3(0, 0, 1) },
+        { "small scale", { { "scale", { 1e-3, 1e-3, 1e-3 } } }, { Vector3(0, 0, 0), Vector3(1e-3, 0, 0), Vector3(0, 1e-3, 0) }, Vector3(0, 0, 1) },
+    };
+    for (const auto& test : cases) {
+        for (const bool hasNormals : { false, true }) {
+            AttributedFixture source;
+            if (hasNormals)
+                source.addFloats("NORMAL", "VEC3", { 0, 0, 1, 0, 0, 1, 0, 0, 1 });
+            source.addFloats("TEXCOORD_0", "VEC2", { 0, 0, 1, 0, 0, 1 });
+            auto node = test.node;
+            node["mesh"] = 0;
+            source.document["nodes"] = Json::array({ node });
+            const auto bytes = source.bytes();
+            for (const auto mode : { dust3d::native::GlbGeometryMode::renderable, dust3d::native::GlbGeometryMode::originalIndexed }) {
+                const auto result = dust3d::native::readGlb(bytes.data(), bytes.size(), mode);
+                requireTriangle(result, 0, test.positions, test.normal, test.name);
+                const bool isReflected = std::string(test.name) == "reflection";
+                require(result.model.triangleCornerUvs.at(0)->at(1) == (isReflected ? dust3d::Vector2(0, 1) : dust3d::Vector2(1, 0)),
+                    "Texture corners did not follow the transformed winding");
+            }
+        }
+    }
+    // A slanted normal needs the inverse transpose: scaling X by 2 halves its X part before normalizing.
+    AttributedFixture slanted;
+    const auto r = static_cast<float>(root);
+    slanted.addFloats("NORMAL", "VEC3", { r, 0, r, r, 0, r, r, 0, r });
+    slanted.document["nodes"] = Json::array({ { { "mesh", 0 }, { "scale", { 2, 1, 1 } } } });
+    auto bytes = slanted.bytes();
+    auto result = dust3d::native::readGlb(bytes.data(), bytes.size());
+    requireNear(result.model.vertexNormals.at(0), Vector3(1, 0, 2) / std::sqrt(5.0), "Nonuniform normal");
+    slanted.document["nodes"][0]["scale"] = { -2, 1, 1 };
+    bytes = slanted.bytes();
+    result = dust3d::native::readGlb(bytes.data(), bytes.size());
+    requireNear(result.model.vertexNormals.at(0), Vector3(-1, 0, 2) / std::sqrt(5.0), "Reflected normal");
+}
+void testUnevenScalesKeepNormalsFinite()
+{
+    AttributedFixture source;
+    source.addFloats("NORMAL", "VEC3", { 0, 1, 0, 0, 1, 0, 0, 1, 0 });
+    source.document["nodes"] = nlohmann::json::array({ { { "mesh", 0 } } });
+    source.document["nodes"][0]["scale"] = { 1e-2, 1e6, 1 };
+    const auto bytes = source.bytes();
+    const auto result = dust3d::native::readGlb(bytes.data(), bytes.size());
+    requireNear(result.model.vertexNormals.at(0), dust3d::Vector3(0, 1, 0), "Uneven scale normal");
+    // Squaring this transformed normal underflowed to zero and produced nonfinite components.
+    source.document["nodes"][0]["scale"] = { 1e-160, 1e6, 1 };
+    rejects(source.bytes(), DUST3D_STATUS_UNSUPPORTED_ASSET);
+}
+void testSceneHierarchyAndInstances()
+{
+    using Json = nlohmann::json;
+    using dust3d::Vector3;
+    const double root = std::sqrt(0.5);
+    auto document = Json::parse(triangleJson());
+    document["meshes"].push_back(document["meshes"][0]);
+    // Node 0 turns a quarter about Z after its child is moved and mirrored. Node 3 belongs to the other scene.
+    document["nodes"] = Json::array({ { { "mesh", 0 }, { "children", { 2, 1 } }, { "rotation", { 0, 0, root, root } }, { "scale", { 2, 1, 1 } } },
+        { { "mesh", 1 }, { "translation", { 1, 0, 0 } } }, { { "mesh", 0 }, { "scale", { 1, -1, 1 } } },
+        { { "mesh", 0 }, { "translation", { 9, 9, 9 } } }, { { "camera", 0 } } });
+    document["scenes"] = Json::array({ { { "nodes", { 3 } } }, { { "nodes", { 4, 0 } } } });
+    document["scene"] = 1;
+    auto bytes = fixture(document.dump(), triangleBinary());
+    for (const auto mode : { dust3d::native::GlbGeometryMode::renderable, dust3d::native::GlbGeometryMode::originalIndexed }) {
+        const auto result = dust3d::native::readGlb(bytes.data(), bytes.size(), mode);
+        require(result.model.faces.size() == 3 && result.model.vertices.size() == 9, "Scene instances were lost or shared");
+        requireTriangle(result, 0, { Vector3(0, 0, 0), Vector3(0, 2, 0), Vector3(-1, 0, 0) }, Vector3(0, 0, 1), "Parent");
+        requireTriangle(result, 1, { Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 2, 0) }, Vector3(0, 0, 1), "Mirrored child");
+        requireTriangle(result, 2, { Vector3(0, 2, 0), Vector3(0, 4, 0), Vector3(-1, 2, 0) }, Vector3(0, 0, 1), "Moved child");
+    }
+    document.erase("scene");
+    bytes = fixture(document.dump(), triangleBinary());
+    auto result = dust3d::native::readGlb(bytes.data(), bytes.size());
+    require(result.model.faces.size() == 1, "The first scene is not the default");
+    requireNear(result.model.vertices.at(0), Vector3(9, 9, 9), "First scene");
+    document.erase("scenes");
+    bytes = fixture(document.dump(), triangleBinary());
+    require(dust3d::native::readGlb(bytes.data(), bytes.size()).model.faces.size() == 4, "Roots without a scene were ignored");
+
+    // A turned child under a stretched parent is legitimately sheared: X' = 2 * (x - y) * root, Y' = (x + y) * root.
+    document["nodes"] = Json::array({ { { "children", { 1 } }, { "scale", { 2, 1, 1 } } },
+        { { "mesh", 0 }, { "rotation", { 0, 0, std::sin(std::acos(-1.0) / 8), std::cos(std::acos(-1.0) / 8) } } } });
+    bytes = fixture(document.dump(), triangleBinary());
+    result = dust3d::native::readGlb(bytes.data(), bytes.size());
+    requireTriangle(result, 0, { Vector3(0, 0, 0), Vector3(2 * root, root, 0), Vector3(-2 * root, root, 0) }, Vector3(0, 0, 1), "Sheared");
+
+    document["nodes"][1]["scale"] = { 1, 1, 0 };
+    rejects(fixture(document.dump(), triangleBinary()), DUST3D_STATUS_UNSUPPORTED_ASSET);
+}
+void testPartTablesBelongToTheirMesh()
+{
+    AttributedFixture source;
+    source.addFloats("_PART", "SCALAR", { 1, 1, 1 });
+    const auto row = [](const char* id) { return nlohmann::json { { "id", id }, { "name", id } }; };
+    source.document["meshes"][0]["extras"]["dust3dParts"] = { row("a"), row("b") };
+    source.document["meshes"].push_back(source.document["meshes"][0]);
+    source.document["nodes"] = nlohmann::json::array({ { { "mesh", 0 } }, { { "mesh", 1 } } });
+    auto bytes = source.bytes();
+    require(dust3d::native::readGlb(bytes.data(), bytes.size()).model.faces.size() == 2, "Valid part tables rejected");
+    source.document["meshes"][1]["extras"]["dust3dParts"] = nlohmann::json::array({ row("a") });
+    rejects(source.bytes(), DUST3D_STATUS_INVALID_DOCUMENT);
+}
+void testInstanceBudgets()
+{
+    // 60,000 vertices fit once. Five instances exceed the vertex budget, in either output mode.
+    std::vector<uint8_t> binary;
+    for (size_t triangle = 0; triangle < 20000; ++triangle) {
+        const auto points = triangleBinary();
+        binary.insert(binary.end(), points.begin(), points.end());
+    }
+    auto document = nlohmann::json::parse(triangleJson());
+    document["buffers"][0]["byteLength"] = binary.size();
+    document["bufferViews"][0]["byteLength"] = binary.size();
+    document["accessors"][0]["count"] = 60000;
+    const auto instances = [&](size_t count) {
+        document["nodes"] = nlohmann::json(std::vector<nlohmann::json>(count, { { "mesh", 0 } }));
+        return fixture(document.dump(), binary);
+    };
+    const auto bytes = instances(4);
+    require(dust3d::native::readGlb(bytes.data(), bytes.size()).model.faces.size() == 80000, "Instances within budget rejected");
+    rejects(instances(5), DUST3D_STATUS_LIMIT_EXCEEDED);
+    // One small indexed triangle per instance still scans the whole shared accessor.
+    while (binary.size() % 4)
+        binary.push_back(0);
+    const size_t offset = binary.size();
+    binary.insert(binary.end(), { 0, 1, 2, 0 });
+    document["buffers"][0]["byteLength"] = binary.size();
+    document["bufferViews"].push_back({ { "buffer", 0 }, { "byteOffset", offset }, { "byteLength", 3 } });
+    document["accessors"].push_back({ { "bufferView", 1 }, { "componentType", 5121 }, { "count", 3 }, { "type", "SCALAR" } });
+    document["meshes"][0]["primitives"][0]["indices"] = 1;
+    rejects(instances(40), DUST3D_STATUS_LIMIT_EXCEEDED);
 }
 void testMixedPrimitiveColors()
 {
@@ -550,6 +750,11 @@ int main()
         testMalformedLayouts();
         testAccessorAlignmentAndIndexStride();
         testRejectedDocumentMutations();
+        testNodeTransforms();
+        testUnevenScalesKeepNormalsFinite();
+        testSceneHierarchyAndInstances();
+        testPartTablesBelongToTheirMesh();
+        testInstanceBudgets();
         testMaterialValidation();
         testMixedPrimitiveColors();
         testTextureAndAttributeBoundaries();
@@ -583,7 +788,8 @@ int main()
         rejects(fixture(json, triangleBinary()), DUST3D_STATUS_UNSUPPORTED_ASSET);
         json = triangleJson();
         replace(json, "\"asset\":", "\"nodes\":[{\"mesh\":0,\"translation\":[1,0,0]}],\"asset\":");
-        rejects(fixture(json, triangleBinary()), DUST3D_STATUS_UNSUPPORTED_ASSET);
+        bytes = fixture(json, triangleBinary());
+        require(readGlb(bytes.data(), bytes.size()).model.vertices[1].x() == 2, "Node translation ignored");
         auto nonfinite = triangleBinary();
         std::vector<uint8_t> infinity;
         appendFloat(infinity, std::numeric_limits<float>::infinity());

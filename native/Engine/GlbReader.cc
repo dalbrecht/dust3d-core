@@ -2,6 +2,7 @@
 #include "GlbReader.h"
 #include "EngineInternal.h"
 #include "GlbContainer.h"
+#include "GlbScene.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -70,18 +71,6 @@ namespace native {
             if (!std::isfinite(result) || std::abs(result) > magnitude)
                 invalid("nonfinite or out-of-range numeric value");
             return result;
-        }
-        void identity(const Json& node, const char* key, const std::vector<double>& expected)
-        {
-            if (!node.count(key))
-                return;
-            const auto& values = node.at(key);
-            if (!values.is_array() || values.size() != expected.size())
-                invalid("invalid node transform");
-            for (size_t i = 0; i < expected.size(); ++i) {
-                if (scalar(values.at(i)) != expected[i])
-                    unsupported("nonidentity scene transforms are not supported yet");
-            }
         }
         struct View {
             const uint8_t* bytes;
@@ -229,7 +218,7 @@ namespace native {
                 return true;
             });
         }
-        void validateScene(const Json& document)
+        void validateRequirements(const Json& document)
         {
             if (document.at("asset").at("version") != "2.0")
                 unsupported("only glTF 2.0 assets are supported");
@@ -238,32 +227,6 @@ namespace native {
             for (const char* key : { "skins", "animations", "extensionsRequired" }) {
                 if (document.count(key) && (!document.at(key).is_array() || !document.at(key).empty()))
                     unsupported(std::string(key) + " is not supported");
-            }
-            if (document.count("scenes")) {
-                const auto& scenes = document.at("scenes");
-                if (!scenes.is_array() || scenes.empty() || optionalNumber(document, "scene") >= scenes.size())
-                    invalid("default scene reference is out of range");
-                if (scenes.size() != 1)
-                    unsupported("multiple scenes are not supported yet");
-                const auto& roots = scenes.at(0).at("nodes");
-                if (!roots.is_array() || roots.size() != 1 || number(roots.at(0)) != 0 || !document.count("nodes") || document.at("nodes").empty())
-                    invalid("scene must reference the supported mesh node");
-            } else if (document.count("scene")) {
-                invalid("default scene references missing scenes");
-            }
-            if (document.count("nodes")) {
-                const auto& nodes = document.at("nodes");
-                if (!nodes.is_array() || nodes.size() > 1)
-                    unsupported("multiple scene nodes are not supported yet");
-                for (const auto& node : nodes) {
-                    object(node);
-                    if (!node.count("mesh") || number(node.at("mesh")) != 0 || node.count("skin") || node.count("children") || node.count("weights"))
-                        unsupported("scene hierarchy or skinning is not supported yet");
-                    identity(node, "translation", { 0, 0, 0 });
-                    identity(node, "rotation", { 0, 0, 0, 1 });
-                    identity(node, "scale", { 1, 1, 1 });
-                    identity(node, "matrix", { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 });
-                }
             }
         }
         double unitScalar(const Json& value)
@@ -372,18 +335,29 @@ namespace native {
         }
         GlbAsset decode(const Json& document, const uint8_t* binary, size_t binarySize, GlbGeometryMode geometryMode)
         {
-            validateScene(document);
+            validateRequirements(document);
             Decoder decoder(document, binary, binarySize);
-            const auto& meshes = document.at("meshes");
-            if (!meshes.is_array() || meshes.size() != 1)
-                unsupported("exactly one mesh is supported");
-            const auto& mesh = meshes.at(0);
-            if (mesh.count("weights"))
-                unsupported("morph weights are not supported yet");
-            const auto& primitives = mesh.at("primitives");
-            if (!primitives.is_array() || primitives.empty())
-                invalid("mesh has no primitives");
-            const auto partTableSize = [&] {
+            const auto instances = readGlbScene(document);
+            struct InstancedPrimitive {
+                size_t instance;
+                const Json* primitive;
+            };
+            std::vector<InstancedPrimitive> instancedPrimitives;
+            for (size_t instance = 0; instance < instances.size(); ++instance) {
+                const auto& mesh = document.at("meshes").at(instances[instance].mesh);
+                object(mesh);
+                if (mesh.count("weights"))
+                    unsupported("morph weights are not supported yet");
+                const auto& primitives = mesh.at("primitives");
+                if (!primitives.is_array() || primitives.empty())
+                    invalid("mesh has no primitives");
+                // Every primitive adds at least one triangle.
+                if (primitives.size() > maximumFaces - instancedPrimitives.size())
+                    limit("total triangle count exceeds budget");
+                for (const auto& primitive : primitives)
+                    instancedPrimitives.push_back({ instance, &primitive });
+            }
+            const auto partTableSize = [&](const Json& mesh) {
                 if (!mesh.count("extras") || !mesh.at("extras").is_object() || !mesh.at("extras").count("dust3dParts"))
                     invalid("Dust3D part attribute requires a part table");
                 const auto& table = mesh.at("extras").at("dust3dParts");
@@ -396,16 +370,22 @@ namespace native {
                 }
                 return table.size();
             };
-            std::optional<size_t> partCount;
+            std::map<size_t, size_t> partCounts;
             GlbAsset result;
             std::optional<size_t> selectedMaterial;
             bool firstPrimitive = true;
             bool hasVertexColors = false;
-            std::map<std::pair<size_t, size_t>, size_t> canonicalPositions;
-            std::map<size_t, std::vector<Vector3>> indexedPositions;
+            std::map<std::array<size_t, 3>, size_t> canonicalPositions;
+            std::map<std::pair<size_t, size_t>, std::vector<Vector3>> indexedPositions;
             size_t remainingIndexedPositions = 4 * maximumVertices;
             size_t remainingIndexedAttributes = 8 * maximumVertices;
-            for (const auto& primitive : primitives) {
+            size_t remainingRepeatedRows = 8 * maximumVertices;
+            for (const auto& source : instancedPrimitives) {
+                const auto& primitive = *source.primitive;
+                const size_t instanceIndex = source.instance;
+                const auto& instance = instances[instanceIndex];
+                const auto& transform = instance.transform;
+                const bool isReflected = transform.isReflected();
                 object(primitive);
                 if (optionalNumber(primitive, "mode", 4) != 4 || primitive.count("targets"))
                     unsupported("only triangle primitives without morph targets are supported");
@@ -422,6 +402,13 @@ namespace native {
                 }
                 const auto positionAccessor = number(attributes.at("POSITION"));
                 const auto positions = decoder.accessor(positionAccessor, "VEC3", maximumVertices);
+                if (instanceIndex > 0) {
+                    // Small triangle lists can share one large accessor, so bound repeated scans as well as output.
+                    const size_t rows = positions.count * attributes.size();
+                    if (rows > remainingRepeatedRows)
+                        limit("repeated instance decoding exceeds budget");
+                    remainingRepeatedRows -= rows;
+                }
                 const bool indexedOutput = geometryMode == GlbGeometryMode::originalIndexed;
                 if (indexedOutput) {
                     // Primitives may reuse accessors, so charge every repeated scan, including part validation.
@@ -431,8 +418,9 @@ namespace native {
                     remainingIndexedAttributes -= attributeRows;
                 }
                 if (attributes.count("_PART")) {
-                    if (!partCount)
-                        partCount = partTableSize();
+                    const auto [partCount, inserted] = partCounts.try_emplace(instance.mesh, 0);
+                    if (inserted)
+                        partCount->second = partTableSize(document.at("meshes").at(instance.mesh));
                     const auto parts = decoder.accessor(number(attributes.at("_PART")), "SCALAR", maximumVertices);
                     if (parts.count != positions.count)
                         invalid("part index and position counts differ");
@@ -441,17 +429,25 @@ namespace native {
                     constexpr double maximumPartIndex = uint32_t { 1 } << std::numeric_limits<float>::digits;
                     for (size_t index = 0; index < parts.count; ++index) {
                         const double part = decoder.floating(parts, index, 0, maximumPartIndex);
-                        if (part < 0 || std::floor(part) != part || part >= static_cast<double>(*partCount))
+                        if (part < 0 || std::floor(part) != part || part >= static_cast<double>(partCount->second))
                             invalid("part index does not resolve to a Dust3D part row");
                     }
                 }
                 const size_t base = result.model.vertices.size();
-                const auto readPosition = [&](size_t index) {
+                const auto localPosition = [&](size_t index) {
                     return Vector3(decoder.floating(positions, index, 0), decoder.floating(positions, index, 1), decoder.floating(positions, index, 2));
+                };
+                const auto readPosition = [&](size_t index) {
+                    const auto position = transform.position(localPosition(index));
+                    for (const double value : { position.x(), position.y(), position.z() }) {
+                        if (!std::isfinite(value) || std::abs(value) > maximumCoordinate)
+                            limit("transformed position exceeds the coordinate range");
+                    }
+                    return position;
                 };
                 const std::vector<Vector3>* cachedPositions = nullptr;
                 if (indexedOutput) {
-                    const auto [entry, inserted] = indexedPositions.try_emplace(positionAccessor);
+                    const auto [entry, inserted] = indexedPositions.try_emplace({ instanceIndex, positionAccessor });
                     if (inserted) {
                         if (positions.count > remainingIndexedPositions)
                             limit("distinct OBJ position decoding exceeds budget");
@@ -479,7 +475,7 @@ namespace native {
                         normals[index] = Vector3(decoder.floating(values, index, 0), decoder.floating(values, index, 1), decoder.floating(values, index, 2));
                         if (normals[index].length() < 1e-12)
                             invalid("zero-length normal");
-                        normals[index] = normals[index].normalized();
+                        normals[index] = transform.normal(normals[index].normalized());
                     }
                 }
                 std::vector<Vector2> uvs;
@@ -527,6 +523,10 @@ namespace native {
                     invalid("triangle index count is not divisible by three");
                 if (indices.size() / 3 > maximumFaces - result.model.faces.size())
                     limit("total triangle count exceeds budget");
+                if (isReflected) {
+                    for (size_t index = 0; index < indices.size(); index += 3)
+                        std::swap(indices[index + 1], indices[index + 2]);
+                }
                 const size_t firstFace = result.model.faces.size();
                 const bool synthesizeFlatNormals = geometryMode == GlbGeometryMode::renderable && !attributes.count("NORMAL");
                 std::vector<Vector3> faceNormals;
@@ -537,12 +537,14 @@ namespace native {
                 }
                 for (size_t index = 0; index < indices.size(); index += 3) {
                     const size_t a = indices[index], b = indices[index + 1], c = indices[index + 2];
-                    const auto normal = Vector3::crossProduct(positionAt(b) - positionAt(a), positionAt(c) - positionAt(a));
+                    // Check the authored triangle, because a small node scale shrinks valid geometry.
+                    const auto origin = localPosition(a);
+                    const auto normal = Vector3::crossProduct(localPosition(b) - origin, localPosition(c) - origin);
                     if (normal.length() < 1e-12)
                         invalid("degenerate triangle");
                     result.model.faces.push_back({ base + a, base + b, base + c });
                     if (synthesizeFlatNormals)
-                        faceNormals.push_back(normal.normalized());
+                        faceNormals.push_back(transform.normal(isReflected ? normal * -1.0 : normal));
                     result.model.triangleCornerUvs.push_back(std::nullopt);
                     if (!uvs.empty()) {
                         const std::array<Vector2, 3> corners { uvs[a], uvs[b], uvs[c] };
@@ -581,7 +583,7 @@ namespace native {
                     // and only referenced positions when normals would be synthesized.
                     const auto retain = [&](size_t sourceIndex) {
                         const auto [alias, inserted] = canonicalPositions.try_emplace(
-                            std::pair { positionAccessor, sourceIndex }, result.model.vertices.size());
+                            std::array<size_t, 3> { instanceIndex, positionAccessor, sourceIndex }, result.model.vertices.size());
                         if (inserted) {
                             if (result.model.vertices.size() == maximumVertices)
                                 limit("total canonical vertex count exceeds budget");
@@ -601,7 +603,7 @@ namespace native {
                     }
                     for (size_t faceIndex = firstFace; faceIndex < result.model.faces.size(); ++faceIndex)
                         for (auto& vertex : result.model.faces[faceIndex])
-                            vertex = canonicalPositions.at({ positionAccessor, vertex - base });
+                            vertex = canonicalPositions.at({ instanceIndex, positionAccessor, vertex - base });
                 } else {
                     result.model.vertexNormals.insert(result.model.vertexNormals.end(), normals.begin(), normals.end());
                     result.model.vertexColors.insert(result.model.vertexColors.end(), colors.begin(), colors.end());
