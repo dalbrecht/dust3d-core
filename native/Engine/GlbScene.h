@@ -25,7 +25,8 @@ namespace native {
         Vector3 normal(const Vector3& local) const;
         /// True when the transform mirrors geometry, so triangle winding must be reversed.
         bool isReflected() const;
-        /// True when a basis column vanishes or the columns are almost coplanar.
+        /// True when a basis column vanishes next to another or the columns are almost coplanar.
+        /// normal() requires a transform that is not singular.
         bool isSingular() const;
 
     private:

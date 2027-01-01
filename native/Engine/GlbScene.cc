@@ -189,8 +189,12 @@ namespace native {
     bool GlbTransform::isReflected() const { return determinant() < 0; }
     bool GlbTransform::isSingular() const
     {
-        const double volume = m_columns[0].length() * m_columns[1].length() * m_columns[2].length();
-        return !std::isfinite(volume) || volume < std::numeric_limits<double>::min() || std::abs(determinant()) < 1e-9 * volume;
+        const double x = m_columns[0].length(), y = m_columns[1].length(), z = m_columns[2].length();
+        const double volume = x * y * z;
+        if (!std::isfinite(volume) || volume < std::numeric_limits<double>::min())
+            return true;
+        // Bounding how uneven the columns are also keeps normal() at least 1e-9 / sqrt(3) long before it normalizes.
+        return std::min({ x, y, z }) < 1e-9 * std::max({ x, y, z }) || std::abs(determinant()) < 1e-9 * volume;
     }
     std::vector<GlbMeshInstance> readGlbScene(const Json& document)
     {

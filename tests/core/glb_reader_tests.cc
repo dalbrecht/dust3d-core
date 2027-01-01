@@ -337,6 +337,19 @@ void testNodeTransforms()
     result = dust3d::native::readGlb(bytes.data(), bytes.size());
     requireNear(result.model.vertexNormals.at(0), Vector3(-1, 0, 2) / std::sqrt(5.0), "Reflected normal");
 }
+void testUnevenScalesKeepNormalsFinite()
+{
+    AttributedFixture source;
+    source.addFloats("NORMAL", "VEC3", { 0, 1, 0, 0, 1, 0, 0, 1, 0 });
+    source.document["nodes"] = nlohmann::json::array({ { { "mesh", 0 } } });
+    source.document["nodes"][0]["scale"] = { 1e-2, 1e6, 1 };
+    const auto bytes = source.bytes();
+    const auto result = dust3d::native::readGlb(bytes.data(), bytes.size());
+    requireNear(result.model.vertexNormals.at(0), dust3d::Vector3(0, 1, 0), "Uneven scale normal");
+    // Squaring this transformed normal underflowed to zero and produced nonfinite components.
+    source.document["nodes"][0]["scale"] = { 1e-160, 1e6, 1 };
+    rejects(source.bytes(), DUST3D_STATUS_UNSUPPORTED_ASSET);
+}
 void testSceneHierarchyAndInstances()
 {
     using Json = nlohmann::json;
@@ -738,6 +751,7 @@ int main()
         testAccessorAlignmentAndIndexStride();
         testRejectedDocumentMutations();
         testNodeTransforms();
+        testUnevenScalesKeepNormalsFinite();
         testSceneHierarchyAndInstances();
         testPartTablesBelongToTheirMesh();
         testInstanceBudgets();
