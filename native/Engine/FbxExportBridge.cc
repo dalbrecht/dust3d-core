@@ -4,6 +4,7 @@
 #include "FbxGeometrySelection.h"
 #include "GenerationPipeline.h"
 #include "ImportedModels.h"
+#include "SourceBakedMesh.h"
 #include <dust3d/base/retained_payload_budget.h>
 
 struct Dust3DFbxExport {
@@ -11,6 +12,66 @@ struct Dust3DFbxExport {
     std::string warning;
     size_t payloadBytes = 0;
 };
+
+namespace {
+/// Report the exception being handled. Call only from a catch block.
+void setExportError(Dust3DError* error)
+{
+    using namespace dust3d;
+    using namespace dust3d::native;
+    try {
+        throw;
+    } catch (const DocumentError& cause) {
+        setError(error, cause.status(), cause.what());
+    } catch (const TextureBakeError& cause) {
+        const auto status = cause.code() == TextureBakeErrorCode::cancelled ? DUST3D_STATUS_CANCELLED
+            : cause.code() == TextureBakeErrorCode::limitExceeded           ? DUST3D_STATUS_LIMIT_EXCEEDED
+            : cause.code() == TextureBakeErrorCode::invalidInput            ? DUST3D_STATUS_INVALID_DOCUMENT
+                                                                            : DUST3D_STATUS_GENERATION_FAILED;
+        setError(error, status, cause.what());
+    } catch (const UvAtlasError& cause) {
+        const auto status = cause.code() == UvAtlasErrorCode::cancelled ? DUST3D_STATUS_CANCELLED
+            : cause.code() == UvAtlasErrorCode::limitExceeded           ? DUST3D_STATUS_LIMIT_EXCEEDED
+            : cause.code() == UvAtlasErrorCode::invalidInput            ? DUST3D_STATUS_INVALID_DOCUMENT
+                                                                        : DUST3D_STATUS_GENERATION_FAILED;
+        setError(error, status, cause.what());
+    } catch (const std::bad_alloc& cause) {
+        setError(error, DUST3D_STATUS_LIMIT_EXCEEDED, cause.what());
+    } catch (const std::exception& cause) {
+        setError(error, DUST3D_STATUS_GENERATION_FAILED, cause.what());
+    } catch (...) {
+        setError(error, DUST3D_STATUS_GENERATION_FAILED, "Unknown non-standard static FBX export failure.");
+    }
+}
+
+/// Publish the finished document under its output quota.
+Dust3DFbxExport* retainDocument(dust3d::native::OwnedFbxDocument document, std::string warning, size_t maximum)
+{
+    using namespace dust3d;
+    using namespace dust3d::native;
+    auto owner = std::make_unique<Dust3DFbxExport>(Dust3DFbxExport { std::move(document), std::move(warning), 0 });
+    RetainedPayloadBudget retained(maximum);
+    retained.tryAdd(sizeof(*owner));
+    retained.accountDynamicFields(owner->document.bytes(), owner->warning);
+    if (retained.isExceeded())
+        throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "FBX retained final output exceeds quota.");
+    owner->payloadBytes = retained.usedBytes();
+    return owner.release();
+}
+
+dust3d::native::OwnedFbxDocument encodeTextured(const dust3d::native::FbxGeometrySelection& geometry,
+    const std::array<std::optional<dust3d::TextureImage>, 5>& maps, size_t maximumPng,
+    const dust3d::native::FbxDocumentLimits& limits, const Dust3DCancellationToken* cancellation)
+{
+    using namespace dust3d::native;
+    FbxBakedImageViews images {};
+    for (size_t channel = 0; channel < maps.size(); ++channel)
+        images[channel] = maps[channel] ? &*maps[channel] : nullptr;
+    const auto material = makeFbxBakedMaterial(images, maximumPng);
+    checkCancellation(cancellation);
+    return encodeFbxTexturedMeshScene(geometry.object(), material, limits);
+}
+}
 
 Dust3DFbxExport* dust3d_fbx_export_load(const uint8_t* bytes, size_t size, const Dust3DFbxExportOptions* options, Dust3DError* error)
 {
@@ -86,42 +147,39 @@ Dust3DFbxExport* dust3d_fbx_export_load_with_premultiplied_images(const uint8_t*
         auto document = [&] {
             if (!bake)
                 return encodeFbxMeshScene(geometry->object(), limits);
-            FbxBakedImageViews images {};
-            for (size_t channel = 0; channel < bake->maps.size(); ++channel)
-                images[channel] = bake->maps[channel] ? &*bake->maps[channel] : nullptr;
-            const auto material = makeFbxBakedMaterial(images, maximumPng);
-            checkCancellation(options->cancellation);
-            return encodeFbxTexturedMeshScene(geometry->object(), material, limits);
+            return encodeTextured(*geometry, bake->maps, maximumPng, limits, options->cancellation);
         }();
         checkCancellation(options->cancellation);
-        auto owner = std::make_unique<Dust3DFbxExport>(Dust3DFbxExport { std::move(document), std::move(warning), 0 });
-        RetainedPayloadBudget retained(maximumOutput);
-        retained.tryAdd(sizeof(*owner));
-        retained.accountDynamicFields(owner->document.bytes(), owner->warning);
-        if (retained.isExceeded())
-            throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "FBX retained final output exceeds quota.");
-        owner->payloadBytes = retained.usedBytes();
-        return owner.release();
-    } catch (const DocumentError& cause) {
-        setError(error, cause.status(), cause.what());
-    } catch (const TextureBakeError& cause) {
-        const auto status = cause.code() == TextureBakeErrorCode::cancelled ? DUST3D_STATUS_CANCELLED
-            : cause.code() == TextureBakeErrorCode::limitExceeded           ? DUST3D_STATUS_LIMIT_EXCEEDED
-            : cause.code() == TextureBakeErrorCode::invalidInput            ? DUST3D_STATUS_INVALID_DOCUMENT
-                                                                            : DUST3D_STATUS_GENERATION_FAILED;
-        setError(error, status, cause.what());
-    } catch (const UvAtlasError& cause) {
-        const auto status = cause.code() == UvAtlasErrorCode::cancelled ? DUST3D_STATUS_CANCELLED
-            : cause.code() == UvAtlasErrorCode::limitExceeded           ? DUST3D_STATUS_LIMIT_EXCEEDED
-            : cause.code() == UvAtlasErrorCode::invalidInput            ? DUST3D_STATUS_INVALID_DOCUMENT
-                                                                        : DUST3D_STATUS_GENERATION_FAILED;
-        setError(error, status, cause.what());
-    } catch (const std::bad_alloc& cause) {
-        setError(error, DUST3D_STATUS_LIMIT_EXCEEDED, cause.what());
-    } catch (const std::exception& cause) {
-        setError(error, DUST3D_STATUS_GENERATION_FAILED, cause.what());
+        return retainDocument(std::move(document), std::move(warning), maximumOutput);
     } catch (...) {
-        setError(error, DUST3D_STATUS_GENERATION_FAILED, "Unknown non-standard static FBX export failure.");
+        setExportError(error);
+    }
+    return nullptr;
+}
+
+Dust3DFbxExport* dust3d_fbx_export_load_source_textured(const uint8_t* bytes, size_t size, const Dust3DSourceTexturedExportOptions* options, Dust3DError* error)
+{
+    using namespace dust3d::native;
+    setError(error, DUST3D_STATUS_OK, "");
+    try {
+        const SourceExportPlan plan(options, sizeof(Dust3DFbxExport));
+        planFbxGeometrySelection(1, 1, 1, false, false, plan.maximumGeometryBytes);
+        checkCancellation(options->cancellation);
+        std::unique_ptr<FbxGeometrySelection> geometry;
+        GenerationOutputs outputs;
+        outputs.cancellation = options->cancellation;
+        outputs.fbxGeometry = &geometry;
+        outputs.maximumFbxGeometryBytes = plan.maximumGeometryBytes;
+        outputs.useFbxAtlasUvs = true;
+        std::lock_guard<std::mutex> lock(engineMutex());
+        checkCancellation(options->cancellation);
+        const auto source = generateSourceBake(bytes, size, plan.bake, 1, outputs);
+        const FbxDocumentLimits limits { plan.maximumOutputBytes - sizeof(Dust3DFbxExport) + sizeof(OwnedFbxDocument), 65536 };
+        auto document = encodeTextured(*geometry, source->data->maps, plan.maximumPngBytes, limits, options->cancellation);
+        checkCancellation(options->cancellation);
+        return retainDocument(std::move(document), sourceExportWarning(*source), plan.maximumOutputBytes);
+    } catch (...) {
+        setExportError(error);
     }
     return nullptr;
 }

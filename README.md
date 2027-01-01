@@ -881,7 +881,8 @@ animated or GLB export.
 GLB export is available through the C API. `dust3d_glb_export_load` writes untextured
 geometry with vertex colors. `dust3d_glb_export_load_textured` writes the baked atlas as
 embedded textures; see [ADR 0218](docs/adr/0218-textured-glb-export.md). Neither supports
-imported models or rigs. The animation product writes textured, rigged GLB files with the
+imported models or rigs. `dust3d_glb_export_load_source_textured` and its FBX counterpart add imported
+models; see [ADR 0220](docs/adr/0220-imported-textured-export.md). The animation product writes textured, rigged GLB files with the
 selected clips; see [ADR 0219](docs/adr/0219-animated-glb-export.md).
 
 `native/Engine/ObjDocument.h` encodes original double vertices and triangle/quad

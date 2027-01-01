@@ -18,6 +18,7 @@
 #include <dust3d/mesh/mesh_generator.h>
 #include <mutex>
 #include <numeric>
+#include <tuple>
 
 namespace dust3d {
 namespace native {
@@ -46,9 +47,11 @@ namespace native {
                 if (!outputs.glbDocument && ((outputs.uvs && !outputs.fbxGeometry) || (outputs.baked && (!outputs.uvs || !outputs.useFbxAtlasUvs))))
                     throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Original baked export requires aligned FBX atlas outputs.");
             }
-            if (outputs.glbDocument && (outputs.purpose != GenerationPurpose::originalExport || bool(outputs.uvs) != bool(outputs.baked)))
+            if (outputs.glbDocument && !outputs.sourceBaked && (outputs.purpose != GenerationPurpose::originalExport || bool(outputs.uvs) != bool(outputs.baked)))
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "GLB export requires original geometry and either a complete atlas bake or none.");
-            if (outputs.useFbxAtlasUvs && (!outputs.fbxGeometry || !outputs.uvs))
+            if (outputs.glbDocument && outputs.sourceBaked && (outputs.uvs || outputs.baked))
+                throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "GLB export accepts one atlas bake.");
+            if (outputs.useFbxAtlasUvs && (!outputs.fbxGeometry || bool(outputs.uvs) == bool(outputs.sourceBaked)))
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "FBX atlas export requires geometry and UV generation outputs.");
             if (outputs.fbxGeometry)
                 planFbxGeometrySelection(1, 1, 1, false, false, outputs.maximumFbxGeometryBytes);
@@ -68,18 +71,80 @@ namespace native {
             std::vector<uint8_t> glb;
             std::unique_ptr<FbxGeometrySelection> fbx;
         };
-        PreparedExports prepareExports(const Object& object, const Snapshot* generated, const GenerationOutputs& outputs)
+        /// Move packed source UVs back onto the original triangles. Triangles that collapse in the
+        /// float preview have no record and stay unknown.
+        UvAtlas originalSourceAtlas(const Object& object, const std::vector<size_t>& originals, const SourceBakedData& bake)
+        {
+            if (originals.size() != bake.triangles.size())
+                throw DocumentError(DUST3D_STATUS_GENERATION_FAILED, "Source bake records are not aligned with the original geometry.");
+            UvAtlas result;
+            result.triangleUvs.resize(object.triangles.size());
+            result.triangleUvKnown.resize(object.triangles.size());
+            for (size_t index = 0; index < originals.size(); ++index) {
+                const auto& record = bake.triangles[index];
+                if (!record.uv_known)
+                    continue;
+                auto& uvs = result.triangleUvs.at(originals[index]);
+                for (size_t corner = 0; corner < 3; ++corner)
+                    uvs[corner] = { record.uv[corner][0], record.uv[corner][1] };
+                result.triangleUvKnown[originals[index]] = 1;
+            }
+            return result;
+        }
+        /// Keep each imported model's alpha and side settings. Other triangles blend only when their
+        /// own authored color is translucent.
+        void assignSourceMaterials(const Object& object, const std::vector<size_t>& originals, const SourceBakedData& bake, GlbTextures& textures)
+        {
+            std::vector<SourceTexturePolicy> policies(object.triangles.size());
+            std::vector<uint8_t> isModel(object.triangles.size());
+            for (size_t index = 0; index < originals.size(); ++index) {
+                const auto& record = bake.triangles[index];
+                if (record.model_index == SIZE_MAX || !record.policy_known)
+                    continue;
+                isModel[originals[index]] = 1;
+                auto& policy = policies[originals[index]];
+                policy.alphaMode = record.alpha_mode == DUST3D_IMPORTED_ALPHA_MASK ? SourceTextureAlphaMode::mask
+                    : record.alpha_mode == DUST3D_IMPORTED_ALPHA_BLEND             ? SourceTextureAlphaMode::blend
+                                                                                   : SourceTextureAlphaMode::opaque;
+                policy.alphaCutoff = record.alpha_cutoff;
+                policy.isDoubleSided = record.is_double_sided;
+            }
+            std::map<std::tuple<SourceTextureAlphaMode, double, bool>, uint32_t> known;
+            textures.triangleMaterials.reserve(object.triangles.size());
+            for (size_t face = 0; face < object.triangles.size(); ++face) {
+                auto& policy = policies[face];
+                for (size_t corner = 0; !isModel[face] && corner < 3; ++corner) {
+                    if (sourceCornerColor(object, face, corner).alpha() < 1)
+                        policy.alphaMode = SourceTextureAlphaMode::blend;
+                }
+                // The cutoff has no meaning outside mask mode and must not split a material.
+                const auto cutoff = policy.alphaMode == SourceTextureAlphaMode::mask ? policy.alphaCutoff : 0;
+                const auto [entry, inserted] = known.try_emplace({ policy.alphaMode, cutoff, policy.isDoubleSided }, static_cast<uint32_t>(textures.materials.size()));
+                if (inserted)
+                    textures.materials.push_back(policy);
+                textures.triangleMaterials.push_back(entry->second);
+            }
+        }
+        PreparedExports prepareExports(const Object& object, const Snapshot* generated, const GenerationOutputs& outputs, const std::vector<size_t>& sourceOriginals = {})
         {
             PreparedExports prepared;
+            std::optional<UvAtlas> sourceAtlas;
+            if (outputs.sourceBaked && (outputs.glbDocument || outputs.useFbxAtlasUvs))
+                sourceAtlas = originalSourceAtlas(object, sourceOriginals, *outputs.sourceBaked);
+            if (outputs.glbDocument && sourceAtlas) {
+                auto textures = makeGlbTextures(object, *sourceAtlas, outputs.sourceBaked->maps, outputs.maximumGlbPngBytes, outputs.cancellation);
+                assignSourceMaterials(object, sourceOriginals, *outputs.sourceBaked, textures);
+                prepared.glb = encodeGlbGeometry(object, outputs.maximumGlbBytes, outputs.cancellation, generated, &textures, outputs.glbRig);
+            }
             // A textured GLB needs the baked maps, so it is encoded after baking.
-            if (outputs.glbDocument && !outputs.baked)
+            if (outputs.glbDocument && !outputs.baked && !sourceAtlas)
                 prepared.glb = encodeGlbGeometry(object, outputs.maximumGlbBytes, outputs.cancellation, generated);
             if (outputs.objDocument)
                 prepared.obj = std::make_unique<OwnedObjDocument>(encodeObjDocument(object, outputs.maximumObjPayloadBytes));
             if (outputs.fbxGeometry) {
                 if (outputs.useFbxAtlasUvs) {
                     UvAtlas completed;
-                    completed.triangleUvs = completeAtlasUvs(object, outputs.uvs->atlas(), outputs.cancellation);
+                    completed.triangleUvs = completeAtlasUvs(object, sourceAtlas ? *sourceAtlas : outputs.uvs->atlas(), outputs.cancellation);
                     completed.triangleUvKnown.assign(object.triangles.size(), 1);
                     prepared.fbx = std::make_unique<FbxGeometrySelection>(selectFbxAtlasGeometry(object, completed, outputs.maximumFbxGeometryBytes));
                 } else {
@@ -124,6 +189,7 @@ namespace native {
                 uvs->prepare(*object, *generated, images, textureSize);
         }
         PreparedExports prepared;
+        std::vector<size_t> sourceOriginals;
         std::vector<size_t> previewVertexIndices;
         // Validate/copy original geometry before any bake now that float validation is skipped.
         if (outputs.purpose == GenerationPurpose::originalExport)
@@ -211,10 +277,12 @@ namespace native {
         if (sourceBaked) {
             if (!surfaces || !generated)
                 throw DocumentError(DUST3D_STATUS_GENERATION_FAILED, "Source baking requires retained surface and generated metadata.");
+            if (outputs.glbDocument || outputs.useFbxAtlasUvs)
+                sourceOriginals = sourceBaked->originalIndices();
             sourceBaked->prepare(*object, *generated, *mesh, *surfaces);
         }
         if (outputs.purpose == GenerationPurpose::preview)
-            prepared = prepareExports(*object, generated, outputs);
+            prepared = prepareExports(*object, generated, outputs, sourceOriginals);
         checkOutputCancellation(outputs);
         if (outputs.previewVertexIndices)
             *outputs.previewVertexIndices = std::move(previewVertexIndices);

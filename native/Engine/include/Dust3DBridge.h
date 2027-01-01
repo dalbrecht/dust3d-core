@@ -1080,6 +1080,31 @@ typedef struct Dust3DTexturedGlbExportOptions {
  * Example: zero options, set struct_size and bake.struct_size, load, copy bytes/count, destroy.
  */
 Dust3DGlbExport* dust3d_glb_export_load_textured(const uint8_t* bytes, size_t size, const Dust3DTexturedGlbExportOptions* options, Dust3DError* error);
+/** Sized options for a textured export that includes imported GLB models.
+ * bake is required and sized, with one decoded image for each textured model. Its views are
+ * borrowed until return, and bake.legacy.cancellation must be NULL or equal cancellation.
+ * Geometry quota (FBX only) and output quota: zero selects 64 MiB, maximum 256 MiB.
+ * PNG quota: zero selects 64 MiB, maximum 64 MiB, minimum 57 bytes, shared by every map.
+ */
+typedef struct Dust3DSourceTexturedExportOptions {
+    size_t struct_size;
+    size_t maximum_geometry_payload_bytes;
+    size_t maximum_png_payload_bytes;
+    size_t maximum_output_payload_bytes;
+    const Dust3DCancellationToken* cancellation;
+    Dust3DSourceBakeOptions bake;
+} Dust3DSourceTexturedExportOptions;
+/** Like load_textured, and also accepts imported models.
+ * Each model's base color texture, factors and vertex colors are baked into the shared atlas.
+ * Triangles with different alpha or side settings get their own material over the same maps.
+ * Parts of an imported file that the importer leaves out are named in the warning.
+ * Authored rigs reject with UNSUPPORTED_ASSET, and a textured model without a decoded image rejects.
+ */
+Dust3DGlbExport* dust3d_glb_export_load_source_textured(const uint8_t* bytes, size_t size, const Dust3DSourceTexturedExportOptions* options, Dust3DError* error);
+/** FBX form of the same export, with the single material and map set of the baked FBX mode.
+ * FBX materials hold no alpha cutoff or side setting, so those settings are not written. A rig is left out.
+ */
+Dust3DFbxExport* dust3d_fbx_export_load_source_textured(const uint8_t* bytes, size_t size, const Dust3DSourceTexturedExportOptions* options, Dust3DError* error);
 /** Release owned storage. NULL accepted. */
 void dust3d_glb_export_destroy(Dust3DGlbExport* output);
 /** Borrow bytes until destroy; NULL for NULL owner. Never free separately. */

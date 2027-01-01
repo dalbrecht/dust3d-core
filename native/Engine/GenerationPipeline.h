@@ -47,7 +47,7 @@ namespace native {
         /// Logical export geometry quota; zero selects64MiB, maximum256MiB. Ignored without output.
         size_t maximumFbxGeometryBytes = 0;
         /// Replace local UVs with the complete original-face atlas from `uvs`.
-        /// Requires both fbxGeometry and uvs; unknown atlas mappings fail explicitly.
+        /// Requires fbxGeometry and either uvs or sourceBaked. Triangles without a mapping take a neighbor's texel.
         bool useFbxAtlasUvs = false;
         /// Optional whole-generation token, borrowed throughout this serialized call.
         const Dust3DCancellationToken* cancellation = nullptr;
@@ -57,6 +57,7 @@ namespace native {
         size_t maximumObjPayloadBytes = 0;
         /// Optional owned GLB. With `uvs` and `baked` it carries the baked atlas as embedded
         /// PNG textures; without them it carries vertex colors. Supplying only one is rejected.
+        /// With `sourceBaked` instead, a preview run writes the original geometry with the source atlas.
         std::vector<uint8_t>* glbDocument = nullptr;
         size_t maximumGlbBytes = 64 * 1024 * 1024;
         /// Aggregate embedded PNG quota for a textured GLB; 57 bytes to 64 MiB.

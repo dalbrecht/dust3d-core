@@ -2,6 +2,7 @@
 #ifndef DUST3D_NATIVE_SOURCE_BAKED_MESH_H_
 #define DUST3D_NATIVE_SOURCE_BAKED_MESH_H_
 #include "BakedMesh.h"
+#include "GenerationPipeline.h"
 #include "ImportedSurface.h"
 #include <dust3d/uv/source_texture_baker.h>
 namespace dust3d {
@@ -23,6 +24,8 @@ namespace native {
         DocumentAssetObserver* imageEncodingObserver() { return m_legacy.get(); }
         void validateVisuals(const Snapshot& snapshot) const;
         void appendTriangle(size_t index) { m_originalIndices.push_back(index); }
+        /// Original triangle of each retained record. Cleared by prepare.
+        const std::vector<size_t>& originalIndices() const { return m_originalIndices; }
         void prepare(const Object& object, const Snapshot& snapshot, Dust3DMesh& geometry, const ImportedSurfaceData& sources);
         const Dust3DCancellationToken* cancellation() const { return m_options.legacy.cancellation; }
         Dust3DTextureView texture(uint32_t map) const;
@@ -49,4 +52,22 @@ struct Dust3DSourceBakedMesh {
     std::unique_ptr<Dust3DImportedSurfaceMesh> source;
     std::unique_ptr<dust3d::native::SourceBakedData> data;
 };
+namespace dust3d::native {
+/// Read, generate and bake one archive. The caller holds the engine lock.
+/// `outputs` may also request a GLB or FBX of the original geometry with the same atlas.
+/// `validate` can reject the parsed document before generation.
+std::unique_ptr<Dust3DSourceBakedMesh> generateSourceBake(const uint8_t* bytes, size_t size, const Dust3DSourceBakeOptions& options,
+    size_t maximumLevels, GenerationOutputs outputs, void (*validate)(const Snapshot&) = nullptr);
+
+/// Checked settings of a source-aware textured export.
+struct SourceExportPlan {
+    SourceExportPlan(const Dust3DSourceTexturedExportOptions* options, size_t ownerBytes);
+    Dust3DSourceBakeOptions bake {};
+    size_t maximumGeometryBytes = 0;
+    size_t maximumPngBytes = 0;
+    size_t maximumOutputBytes = 0;
+};
+/// The generation warning without the preview notices that a successful bake makes untrue.
+std::string sourceExportWarning(const Dust3DSourceBakedMesh& source);
+}
 #endif

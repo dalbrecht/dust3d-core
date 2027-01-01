@@ -496,6 +496,52 @@ namespace native {
     }
 }
 }
+std::unique_ptr<Dust3DSourceBakedMesh> dust3d::native::generateSourceBake(const uint8_t* bytes, size_t size, const Dust3DSourceBakeOptions& options,
+    size_t maximumLevels, GenerationOutputs outputs, void (*validate)(const Snapshot&))
+{
+    ImportedModels imports;
+    auto owner = std::make_unique<Dust3DSourceBakedMesh>();
+    owner->data = std::make_unique<SourceBakedData>(options, imports, maximumLevels);
+    std::string warning;
+    auto snapshot = readDocument(bytes, size, warning, owner->data->imageEncodingObserver(), &imports);
+    if (validate)
+        validate(*snapshot);
+    owner->data->validateVisuals(*snapshot);
+    owner->source = std::make_unique<Dust3DImportedSurfaceMesh>();
+    owner->source->data = std::make_unique<ImportedSurfaceData>(*snapshot, imports, owner->data->maximumOutputBytes());
+    outputs.surfaces = owner->source->data.get();
+    outputs.sourceBaked = owner->data.get();
+    owner->source->geometry = generateMesh(std::move(snapshot), warning, &imports, nullptr, nullptr, outputs);
+    checkCancellation(options.legacy.cancellation);
+    return owner;
+}
+dust3d::native::SourceExportPlan::SourceExportPlan(const Dust3DSourceTexturedExportOptions* options, size_t ownerBytes)
+{
+    if (!options || options->struct_size != sizeof(*options) || options->bake.struct_size != sizeof(options->bake))
+        throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Source textured export requires correctly sized options.");
+    if (options->bake.legacy.cancellation && options->bake.legacy.cancellation != options->cancellation)
+        throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Source bake and export cancellation tokens must agree.");
+    constexpr size_t defaultBytes = 64 * 1024 * 1024;
+    bake = options->bake;
+    bake.legacy.cancellation = options->cancellation;
+    maximumGeometryBytes = options->maximum_geometry_payload_bytes ? options->maximum_geometry_payload_bytes : defaultBytes;
+    maximumPngBytes = options->maximum_png_payload_bytes ? options->maximum_png_payload_bytes : defaultBytes;
+    maximumOutputBytes = options->maximum_output_payload_bytes ? options->maximum_output_payload_bytes : defaultBytes;
+    if (maximumPngBytes < 57 || maximumPngBytes > defaultBytes)
+        throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Source export PNG quota must be 57 bytes to 64 MiB.");
+    if (maximumGeometryBytes > maximumBytes || maximumOutputBytes <= ownerBytes + 1 || maximumOutputBytes > maximumBytes)
+        throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Source export quotas exceed supported bounds.");
+}
+std::string dust3d::native::sourceExportWarning(const Dust3DSourceBakedMesh& source)
+{
+    auto warning = source.source->geometry->warning;
+    for (const std::string notice : { untexturedSurfacePreviewWarning, untexturedImagePreviewWarning }) {
+        if (const auto position = warning.find(notice); position != std::string::npos)
+            warning.erase(position, notice.size());
+    }
+    const auto first = warning.find_first_not_of(' ');
+    return first == std::string::npos ? std::string() : warning.substr(first);
+}
 static Dust3DSourceBakedMesh* loadSourceBakedMesh(const uint8_t* bytes, size_t size, const Dust3DSourceBakeOptions* options, size_t maximumLevels, Dust3DError* error)
 {
     using namespace dust3d::native;
@@ -504,20 +550,7 @@ static Dust3DSourceBakedMesh* loadSourceBakedMesh(const uint8_t* bytes, size_t s
         if (!options || options->struct_size != sizeof(*options))
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Source baking requires correctly sized options.");
         std::lock_guard<std::mutex> lock(engineMutex());
-        ImportedModels imports;
-        auto owner = std::make_unique<Dust3DSourceBakedMesh>();
-        owner->data = std::make_unique<SourceBakedData>(*options, imports, maximumLevels);
-        std::string warning;
-        auto snapshot = readDocument(bytes, size, warning, owner->data->imageEncodingObserver(), &imports);
-        owner->data->validateVisuals(*snapshot);
-        owner->source = std::make_unique<Dust3DImportedSurfaceMesh>();
-        owner->source->data = std::make_unique<ImportedSurfaceData>(*snapshot, imports, owner->data->maximumOutputBytes());
-        GenerationOutputs outputs;
-        outputs.surfaces = owner->source->data.get();
-        outputs.sourceBaked = owner->data.get();
-        owner->source->geometry = generateMesh(std::move(snapshot), warning, &imports, nullptr, nullptr, outputs);
-        checkCancellation(options->legacy.cancellation);
-        return owner.release();
+        return generateSourceBake(bytes, size, *options, maximumLevels, {}).release();
     } catch (const DocumentError& cause) {
         setError(error, cause.status(), cause.what());
     } catch (const dust3d::TextureBakeError& cause) {
