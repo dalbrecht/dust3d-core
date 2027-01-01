@@ -294,9 +294,8 @@ void sliversKeepTheirTextureRow()
     object.vertices = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
     object.triangles = { { 0, 1, 2 }, { 0, 0, 1 } };
     object.setTriangleVertexNormals({ { { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 } }, { {}, {}, {} } });
-    const std::vector<std::array<dust3d::Vector2, 3>> uvs(2);
     dust3d::native::GlbTextures textures;
-    textures.triangleUvs = &uvs;
+    textures.triangleUvs.resize(2);
     textures.color = { 1, 2, 3, 4, 5 };
     const auto bytes = dust3d::native::encodeGlbGeometry(object, 65536, nullptr, nullptr, &textures);
     const auto json = nlohmann::json::parse(bytes.begin() + 20, bytes.begin() + 20 + word(bytes.data() + 12));
@@ -308,6 +307,29 @@ void sliversKeepTheirTextureRow()
     }
     throw std::runtime_error("Texture bytes ignored the output quota");
 }
+
+void unpackedSliversBorrowANeighborTexel()
+{
+    dust3d::Object object;
+    object.vertices.resize(7);
+    object.triangles = { { 0, 1, 2 }, { 2, 3, 4 }, { 4, 5, 6 } };
+    dust3d::UvAtlas atlas;
+    atlas.triangleUvs = { { { { 0, 0 }, { .3, 0 }, { 0, .3 } } }, {}, {} };
+    atlas.triangleUvKnown = { 1, 0, 0 };
+    const auto uvs = dust3d::native::completeGlbUvs(object, atlas, nullptr);
+    require(uvs[0][1].x() == .3, "Packed UVs must not change");
+    for (size_t face = 1; face < 3; ++face) {
+        for (const auto& uv : uvs[face])
+            require(std::abs(uv.x() - .1) < 1e-12 && std::abs(uv.y() - .1) < 1e-12, "A sliver must use one texel inside a packed triangle");
+    }
+    atlas.triangleUvKnown = { 0, 0, 0 };
+    try {
+        (void)dust3d::native::completeGlbUvs(object, atlas, nullptr);
+    } catch (const dust3d::native::DocumentError&) {
+        return;
+    }
+    throw std::runtime_error("A model without any packed UV was accepted");
+}
 }
 
 int main()
@@ -318,6 +340,7 @@ int main()
         { "translucent colors blend", translucentColorsBlend },
         { "color images and hollow parts export", colorImagesAndHollowPartsExport },
         { "unsupported input and limits reject", unsupportedInputAndLimitsReject },
+        { "unpacked slivers borrow a neighbor texel", unpackedSliversBorrowANeighborTexel },
         { "slivers keep their texture row", sliversKeepTheirTextureRow },
     };
     int failures = 0;

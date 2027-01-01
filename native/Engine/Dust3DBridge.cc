@@ -198,7 +198,7 @@ namespace native {
                 throw DocumentError(DUST3D_STATUS_GENERATION_FAILED, "Baking requires locally retained UV generation metadata.");
             baked->prepare(*object, *generated, uvs->atlas());
             if (outputs.glbDocument) {
-                const auto textures = makeGlbTextures(uvs->atlas(), baked->maps, outputs.maximumGlbPngBytes, outputs.cancellation);
+                const auto textures = makeGlbTextures(*object, uvs->atlas(), baked->maps, outputs.maximumGlbPngBytes, outputs.cancellation);
                 prepared.glb = encodeGlbGeometry(*object, outputs.maximumGlbBytes, outputs.cancellation, generated, &textures);
             }
         }

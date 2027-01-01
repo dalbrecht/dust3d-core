@@ -1451,7 +1451,7 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/swift/SourceBakedMipSmoke.swift"
                 "$<TARGET_FILE:dust3d_engine>" "$<TARGET_FILE:dust3d_core>"
                 "$<TARGET_FILE:dust3d_remesher>" "$<TARGET_FILE:dust3d_triangle>"
-                -lc++ -o "${DUST3D_SWIFT_MIP_CONSUMER}"
+                -lc++ -lz -o "${DUST3D_SWIFT_MIP_CONSUMER}"
             DEPENDS tests/swift/SourceBakedMipSmoke.swift native/Engine/include/Dust3DBridge.h
                 dust3d_engine dust3d_core dust3d_remesher dust3d_triangle
             VERBATIM)

@@ -66,7 +66,7 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     if (normals && normals->size() != object.triangles.size())
         throw std::invalid_argument("GLB normals must align with triangles");
     const auto* uvs = textures ? nullptr : object.triangleVertexUvs();
-    if (textures && (!textures->triangleUvs || textures->triangleUvs->size() != object.triangles.size() || textures->color.empty()))
+    if (textures && (textures->triangleUvs.size() != object.triangles.size() || textures->color.empty()))
         throw std::invalid_argument("GLB textures must align with triangles");
     if (uvs && uvs->size() != object.triangles.size())
         throw std::invalid_argument("GLB UVs must align with triangles");
@@ -186,7 +186,7 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
                 // the origin for unmapped corners while retaining authored values.
                 Vector2 uv(0, 0);
                 if (textures)
-                    uv = (*textures->triangleUvs)[face][corner];
+                    uv = textures->triangleUvs[face][corner];
                 else if (uvs)
                     uv = uvs->at(face)[corner];
                 else if (proceduralUvs[face])

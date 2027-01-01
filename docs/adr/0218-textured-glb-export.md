@@ -17,6 +17,13 @@ make a whole model sort as transparent.
 Dense models can contain triangles that collapse when positions become 32-bit floats. Textured output
 keeps them, as the Qt exporter does, and gives their unusable normals the preview's up direction.
 
+Mesh booleans can leave a few tiny triangles that belong to no component and have no place in the atlas.
+Each takes one texel from a neighboring triangle. A model with no packed triangle still rejects.
+
+Normal maps are written as baked. The bake's bitangent points against increasing V, which is up in the
+image. glTF uses the same direction: its bitangent is `cross(normal, tangent)`, and with V increasing
+downward that also points up. No TANGENT attribute is written, as in the Qt export.
+
 Imported models and authored rigs still reject with a typed cause. Rigs need joints, weights and clips in
 the same file, and imported models need a source-aligned atlas. Settings that only affect a rig do not
 block a model without one.
