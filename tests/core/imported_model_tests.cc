@@ -410,6 +410,14 @@ void testSceneTransformsMatchPretransformedArchives()
     require(positions(rigged.get()) == positions(original.get()), "Leaving out a skeleton changed the geometry");
     require(std::string(dust3d_mesh_warning(rigged.get())).find("Left out of the imported models: animation, skeleton.") != std::string::npos, "Omitted content was not disclosed");
     require(std::string(dust3d_mesh_warning(original.get())).find("Left out") == std::string::npos, "A complete import reported omissions");
+    Dust3DObjExportOptions options {};
+    options.struct_size = sizeof(options);
+    Dust3DError error {};
+    const auto riggedArchive = package(withNodes(tetrahedron(), R"([{"mesh":0,"skin":0}],"skins":[{"joints":[0]}],"animations":[{}])"));
+    std::unique_ptr<Dust3DObjExport, decltype(&dust3d_obj_export_destroy)> exported(
+        dust3d_obj_export_load(riggedArchive.data(), riggedArchive.size(), &options, &error), dust3d_obj_export_destroy);
+    require(exported && error.status == DUST3D_STATUS_OK, error.message);
+    require(std::string(dust3d_obj_export_warning(exported.get())).find("Left out of the imported models: animation, skeleton.") != std::string::npos, "OBJ export did not disclose omitted content");
     requiresFailure(package(withNodes(tetrahedron(), R"([{"mesh":0,"scale":[1,0,1]}])")), DUST3D_STATUS_UNSUPPORTED_ASSET, "flattens its mesh");
 }
 void testZeroWidthGeometry()

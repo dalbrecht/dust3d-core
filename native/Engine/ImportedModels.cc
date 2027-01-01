@@ -93,12 +93,13 @@ namespace native {
             if (!warning.empty())
                 warning += " ";
             warning += "Imported geometry preview: GLB materials, textures and transparency are not yet applied.";
-            if (!omissions.empty()) {
-                warning += " Left out of the imported models:";
-                for (const auto& omission : omissions)
-                    warning += (omission == *omissions.begin() ? " " : ", ") + omission;
-                warning += ".";
-            }
+        }
+        if (!omissions.empty()) {
+            warning += warning.empty() ? "" : " ";
+            warning += "Left out of the imported models:";
+            for (const auto& omission : omissions)
+                warning += (omission == *omissions.begin() ? " " : ", ") + omission;
+            warning += ".";
         }
     }
     bool ImportedModels::hasVertexColors(const std::string& identity) const

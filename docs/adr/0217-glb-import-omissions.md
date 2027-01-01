@@ -5,7 +5,7 @@ Issue: #66. This extends ADR 0016 and ADR 0216, which refused these files.
 ## Decision
 
 `GlbReader` imports the geometry it can represent and lists the rest in `GlbAsset::omissions`.
-`ImportedModels` adds that list to the mesh warning. No C ABI, dependency or archive format changes.
+`ImportedModels` adds that list to the mesh and OBJ export warnings. No C ABI, dependency or archive format changes.
 
 - **Materials:** the first material drawn in the scene applies to the whole model, and its
   UVs are required if it has a texture. Qt uses the first material in the file. The two differ
