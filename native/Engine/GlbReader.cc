@@ -669,6 +669,14 @@ namespace native {
             readMaterial(document, decoder, selectedMaterial, result);
             if (result.image && selectedMaterialLacksUvs)
                 invalid("textured primitives require UVs on every triangle");
+            if (result.image) {
+                // Primitives with another material may lack UVs, but texture baking needs them on every
+                // triangle of a textured model. A single point gives those triangles one flat color.
+                for (auto& corners : result.model.triangleCornerUvs) {
+                    if (!corners)
+                        corners = std::array<Vector2, 3> {};
+                }
+            }
             return result;
         }
     }

@@ -505,7 +505,9 @@ void testExtraMaterialsKeepTheFirstOneDrawn()
     primitives[1]["attributes"].erase("TEXCOORD_0");
     const auto textured = requireOmissions(source.bytes(), { "extra materials" });
     require(textured.image && textured.model.faces.size() == 2, "The first material or a primitive was lost");
-    require(textured.model.triangleCornerUvs[0] && !textured.model.triangleCornerUvs[1], "UVs moved between primitives");
+    require(textured.model.triangleCornerUvs[0]->at(1).x() == 1, "UVs moved between primitives");
+    for (const auto& corner : textured.model.triangleCornerUvs.at(1).value())
+        require(corner.x() == 0 && corner.y() == 0, "A primitive without UVs cannot be baked with the texture");
     std::swap(primitives[0], primitives[1]);
     const auto plain = requireOmissions(source.bytes(), { "extra materials" });
     require(!plain.image && plain.baseColor == std::array<double, 4> { 1, 0, 0, 1 }, "Draw order did not select the material");

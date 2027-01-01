@@ -9,7 +9,8 @@ Issue: #66. This extends ADR 0016 and ADR 0216, which refused these files.
 
 - **Materials:** the first material drawn in the scene applies to the whole model, and its
   UVs are required if it has a texture. Qt uses the first material in the file. The two differ
-  only when the scene draws the materials in another order.
+  only when the scene draws the materials in another order. Parts with another material and
+  no UVs take one flat color from the texture.
 - **Texture maps:** normal, occlusion, emissive and metallic-roughness maps are left out. A
   color texture that uses a second UV set or a transform is left out too, because sampling the
   first UV set would misplace it.
