@@ -213,6 +213,8 @@ void testRejectedDocumentMutations()
         { "/meshes/0/primitives", Json::array(), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/meshes/0/primitives/0/mode", 1, DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/meshes/0/primitives/0/material", 0, DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "skin", 0 } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "skin", "0" } } }), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/scene", 0, DUST3D_STATUS_INVALID_DOCUMENT },
         { "/meshes", nullptr, DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/meshes", Json::array({ Json::object(), Json::object() }), DUST3D_STATUS_UNSUPPORTED_ASSET },
@@ -559,6 +561,37 @@ void testZeroAreaTrianglesAndNormals()
     }
 }
 
+void testRemovedTrianglesStillSpendBudgets()
+{
+    // Each primitive is mostly or wholly zero-area, so only the authored input can reach a limit.
+    AttributedFixture source;
+    source.addFloats("NORMAL", "VEC3", { 0, 0, 1, 0, 0, 1, 0, 0, 1 });
+    std::vector<uint8_t> indices(3 * 250001, 0);
+    indices[1] = 1;
+    indices[2] = 2;
+    const auto view = source.addView(indices);
+    source.document["accessors"].push_back({ { "bufferView", view }, { "componentType", 5121 }, { "count", indices.size() }, { "type", "SCALAR" } });
+    auto& primitives = source.document["meshes"][0]["primitives"];
+    primitives[0]["indices"] = 2;
+    requireOmissions(source.bytes(), { "zero-area triangles" });
+    primitives.push_back(primitives[0]);
+    rejects(source.bytes(), DUST3D_STATUS_LIMIT_EXCEEDED);
+
+    source = AttributedFixture {};
+    source.binary.resize(12 * 200001, 0);
+    source.document["bufferViews"][0]["byteLength"] = source.binary.size();
+    source.document["accessors"][0]["count"] = 200001;
+    const auto small = source.addView({ 0, 1, 2 });
+    source.document["accessors"].push_back({ { "bufferView", small }, { "componentType", 5121 }, { "count", 3 }, { "type", "SCALAR" } });
+    auto& shared = source.document["meshes"][0]["primitives"];
+    shared[0]["indices"] = 1;
+    while (shared.size() < 9)
+        shared.push_back(shared[0]);
+    require(requireOmissions(source.bytes(), {}).model.faces.size() == 9, "Primitives sharing one vertex buffer were refused");
+    shared.push_back(shared[0]);
+    rejects(source.bytes(), DUST3D_STATUS_LIMIT_EXCEEDED);
+}
+
 void testTextureAndAttributeBoundaries()
 {
     using Json = nlohmann::json;
@@ -832,6 +865,7 @@ int main()
         testExtraMaterialsKeepTheFirstOneDrawn();
         testRigsAndExtraAttributesAreNamed();
         testZeroAreaTrianglesAndNormals();
+        testRemovedTrianglesStillSpendBudgets();
         testTextureAndAttributeBoundaries();
         testIndexWidthsAndInvalidTopology();
         testFlatNormalsAndReservedIndices();

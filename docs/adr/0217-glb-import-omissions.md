@@ -21,6 +21,8 @@ Issue: #66. This extends ADR 0016 and ADR 0216, which refused these files.
   remaining triangles around it. A model without any triangle that has area is invalid.
 
 Malformed references, colors, indices and required extensions are still errors.
+Removed triangles still count toward the triangle limit, and repeated vertex buffers have a
+separate scan limit, so leaving content out cannot hide the cost of reading it.
 
 ## Limits
 

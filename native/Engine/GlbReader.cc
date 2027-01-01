@@ -395,6 +395,9 @@ namespace native {
             size_t remainingIndexedPositions = 4 * maximumVertices;
             size_t remainingIndexedAttributes = 8 * maximumVertices;
             size_t remainingRepeatedRows = 8 * maximumVertices;
+            // Removed triangles leave no output, so bound the authored input as well.
+            size_t remainingSourceVertices = 8 * maximumVertices;
+            size_t remainingTriangles = maximumFaces;
             for (const auto& source : instancedPrimitives) {
                 const auto& primitive = *source.primitive;
                 const size_t instanceIndex = source.instance;
@@ -472,6 +475,9 @@ namespace native {
                     }
                     cachedPositions = &entry->second;
                 } else {
+                    if (positions.count > remainingSourceVertices)
+                        limit("repeated vertex decoding exceeds budget");
+                    remainingSourceVertices -= positions.count;
                     if (positions.count > maximumVertices - base)
                         limit("total vertex count exceeds budget");
                     for (size_t index = 0; index < positions.count; ++index)
@@ -522,10 +528,16 @@ namespace native {
                         colors[i] = Color(decoder.color(values, i, 0), decoder.color(values, i, 1), decoder.color(values, i, 2), type == "VEC4" ? decoder.color(values, i, 3) : 1);
                 }
                 std::vector<size_t> indices;
+                const auto chargeTriangles = [&](size_t indexCount) {
+                    if (indexCount / 3 > remainingTriangles)
+                        limit("total triangle count exceeds budget");
+                    remainingTriangles -= indexCount / 3;
+                };
                 if (primitive.count("indices")) {
                     const auto values = decoder.accessor(number(primitive.at("indices")), "SCALAR", maximumFaces * 3);
                     if (values.componentType == 5126 || values.normalized)
                         invalid("triangle indices require unsigned integer components");
+                    chargeTriangles(values.count);
                     for (size_t index = 0; index < values.count; ++index) {
                         const size_t vertex = decoder.unsignedValue(values.bytes + index * values.stride, values.componentType);
                         const size_t reserved = values.componentType == 5121 ? 255 : values.componentType == 5123 ? 65535
@@ -537,13 +549,12 @@ namespace native {
                         indices.push_back(vertex);
                     }
                 } else {
+                    chargeTriangles(positions.count);
                     for (size_t index = 0; index < positions.count; ++index)
                         indices.push_back(index);
                 }
                 if (indices.size() % 3)
                     invalid("triangle index count is not divisible by three");
-                if (indices.size() / 3 > maximumFaces - result.model.faces.size())
-                    limit("total triangle count exceeds budget");
                 // Exporters commonly leave zero-area triangles behind. They draw nothing and have no normal.
                 // Check the authored triangle, because a small node scale shrinks valid geometry.
                 size_t keptIndices = 0;

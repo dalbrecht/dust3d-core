@@ -235,6 +235,8 @@ namespace native {
                 const size_t mesh = reference(node.at("mesh"), meshes.size(), "node references a missing mesh");
                 // glTF ignores a skinned node's own transform, because its joints place the mesh.
                 const bool isSkinned = node.count("skin") > 0;
+                if (isSkinned)
+                    reference(node.at("skin"), document.count("skins") && document.at("skins").is_array() ? document.at("skins").size() : 0, "node references a missing skin");
                 if (!isSkinned && transform.isSingular())
                     unsupported("a node transform flattens its mesh");
                 result.push_back({ mesh, isSkinned ? GlbTransform() : transform });
