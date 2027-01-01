@@ -16,6 +16,7 @@ namespace native {
     class SourceBakedData;
     class FbxGeometrySelection;
     class OwnedObjDocument;
+    struct GlbRig;
     enum class GenerationPurpose { preview,
         originalExport,
         rigInputOnly };
@@ -60,6 +61,8 @@ namespace native {
         size_t maximumGlbBytes = 64 * 1024 * 1024;
         /// Aggregate embedded PNG quota for a textured GLB; 57 bytes to 64 MiB.
         size_t maximumGlbPngBytes = 64 * 1024 * 1024;
+        /// Optional borrowed rig whose joints the prepared Object is bound to. Textured GLB only.
+        const GlbRig* glbRig = nullptr;
         /// Original export skips float conversion and render descriptors. Requires an export
         /// owner and rejects source/surface/source-bake outputs. UVs/bake prepare export maps only.
         /// rigInputOnly requires rigInput, forbids other output hooks/images and skips

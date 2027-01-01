@@ -28,7 +28,7 @@ class ExperimentalAnimationPackageTests(unittest.TestCase):
         bridge = targets['Dust3DExperimentalAnimation']
         self.assertEqual(bridge['publicHeadersPath'], 'native/Engine/ExperimentalInclude')
         sources = set(bridge['sources'])
-        self.assertEqual(len(sources), 138)
+        self.assertEqual(len(sources), 139)
         self.assertIn('dust3d/animation/animation_generator.cc', sources)
         self.assertIn('dust3d/animation/sound_event_detector.cc', sources)
         self.assertNotIn('dust3d/animation/sound_generator.cc', sources)

@@ -1,3 +1,4 @@
+#include "AtlasUvCompletion.h"
 #include "BakedMesh.h"
 #include "FbxAtlasGeometry.h"
 #include "FbxGeometrySelection.h"
@@ -77,7 +78,10 @@ namespace native {
                 prepared.obj = std::make_unique<OwnedObjDocument>(encodeObjDocument(object, outputs.maximumObjPayloadBytes));
             if (outputs.fbxGeometry) {
                 if (outputs.useFbxAtlasUvs) {
-                    prepared.fbx = std::make_unique<FbxGeometrySelection>(selectFbxAtlasGeometry(object, outputs.uvs->atlas(), outputs.maximumFbxGeometryBytes));
+                    UvAtlas completed;
+                    completed.triangleUvs = completeAtlasUvs(object, outputs.uvs->atlas(), outputs.cancellation);
+                    completed.triangleUvKnown.assign(object.triangles.size(), 1);
+                    prepared.fbx = std::make_unique<FbxGeometrySelection>(selectFbxAtlasGeometry(object, completed, outputs.maximumFbxGeometryBytes));
                 } else {
                     planFbxGeometrySelection(object.vertices.size(), object.triangles.size(), object.triangles.size(),
                         object.triangleVertexNormals() != nullptr, object.triangleVertexUvs() != nullptr, outputs.maximumFbxGeometryBytes);
@@ -199,7 +203,7 @@ namespace native {
             baked->prepare(*object, *generated, uvs->atlas());
             if (outputs.glbDocument) {
                 const auto textures = makeGlbTextures(*object, uvs->atlas(), baked->maps, outputs.maximumGlbPngBytes, outputs.cancellation);
-                prepared.glb = encodeGlbGeometry(*object, outputs.maximumGlbBytes, outputs.cancellation, generated, &textures);
+                prepared.glb = encodeGlbGeometry(*object, outputs.maximumGlbBytes, outputs.cancellation, generated, &textures, outputs.glbRig);
             }
         }
         if (surfaces)

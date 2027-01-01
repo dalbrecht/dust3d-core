@@ -316,7 +316,7 @@ void unpackedSliversBorrowANeighborTexel()
     dust3d::UvAtlas atlas;
     atlas.triangleUvs = { { { { 0, 0 }, { .3, 0 }, { 0, .3 } } }, {}, {} };
     atlas.triangleUvKnown = { 1, 0, 0 };
-    const auto uvs = dust3d::native::completeGlbUvs(object, atlas, nullptr);
+    const auto uvs = dust3d::native::completeAtlasUvs(object, atlas, nullptr);
     require(uvs[0][1].x() == .3, "Packed UVs must not change");
     for (size_t face = 1; face < 3; ++face) {
         for (const auto& uv : uvs[face])
@@ -324,7 +324,7 @@ void unpackedSliversBorrowANeighborTexel()
     }
     atlas.triangleUvKnown = { 0, 0, 0 };
     try {
-        (void)dust3d::native::completeGlbUvs(object, atlas, nullptr);
+        (void)dust3d::native::completeAtlasUvs(object, atlas, nullptr);
     } catch (const dust3d::native::DocumentError&) {
         return;
     }
