@@ -1042,12 +1042,44 @@ typedef struct Dust3DGlbExportOptions {
  * @param error Optional initialized typed status and original cause; no exceptions cross C.
  * @return Independent owned handle, NULL on error/cancellation. No partial output.
  * Encodes float positions, optional corner attributes, and equipment part metadata.
- * This entry point supports unskinned procedural geometry without baked textures.
+ * This entry point writes no textures; see dust3d_glb_export_load_textured.
  * Cancellation is cooperative at phase boundaries, geometry batches and JSON writes.
  * Engine lock acquisition, parsing, generation and final container copying run to completion.
  * Example: zero options, set struct_size, load, copy bytes/count, destroy.
  */
 Dust3DGlbExport* dust3d_glb_export_load(const uint8_t* bytes, size_t size, const Dust3DGlbExportOptions* options, Dust3DError* error);
+/** Sized options for a textured static GLB.
+ * PNG quota: zero selects 64 MiB, maximum 64 MiB, minimum 57 bytes, shared by every map.
+ * Output quota follows Dust3DGlbExportOptions and includes the embedded PNG files.
+ * bake is required and sized; its decoded image views are borrowed until return.
+ * bake.cancellation must be NULL or equal cancellation.
+ * premultiplied_indices lists strictly increasing indices into bake.images that hold
+ * premultiplied RGBA8, as in dust3d_fbx_export_load_with_premultiplied_images.
+ */
+typedef struct Dust3DTexturedGlbExportOptions {
+    size_t struct_size;
+    size_t maximum_png_payload_bytes;
+    size_t maximum_output_payload_bytes;
+    const Dust3DCancellationToken* cancellation;
+    Dust3DBakeOptions bake;
+    const size_t* premultiplied_indices;
+    size_t premultiplied_count;
+} Dust3DTexturedGlbExportOptions;
+/** Generate procedural triangles and encode them with their baked atlas as embedded PNG textures.
+ * Writes one material: a color map, and normal, metallic-roughness and emissive maps when
+ * the document has them. Color images, patterns, folds, material values and hollow parts are
+ * supported. Imported models and authored rigs reject with UNSUPPORTED_ASSET. Without a rig,
+ * bone assignments, garment bindings and animation declarations have no effect and are not written.
+ * The material blends only when an authored color is translucent; transparency inside an
+ * image stays in the color map but the material remains opaque.
+ * @param bytes Complete readable archive, borrowed until return.
+ * @param size Archive byte count, at most 64 MiB.
+ * @param options Required correctly sized options, borrowed until return.
+ * @param error Optional initialized typed status and original cause; no exceptions cross C.
+ * @return Independent owned handle, NULL on error/cancellation. No partial output.
+ * Example: zero options, set struct_size and bake.struct_size, load, copy bytes/count, destroy.
+ */
+Dust3DGlbExport* dust3d_glb_export_load_textured(const uint8_t* bytes, size_t size, const Dust3DTexturedGlbExportOptions* options, Dust3DError* error);
 /** Release owned storage. NULL accepted. */
 void dust3d_glb_export_destroy(Dust3DGlbExport* output);
 /** Borrow bytes until destroy; NULL for NULL owner. Never free separately. */

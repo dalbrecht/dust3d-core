@@ -447,6 +447,11 @@ if(BUILD_TESTING)
     target_link_libraries(dust3d_glb_static_export_tests PRIVATE dust3d_engine)
     add_test(NAME glb_static_export_contracts COMMAND dust3d_glb_static_export_tests)
     set_tests_properties(glb_static_export_contracts PROPERTIES TIMEOUT 60)
+    add_executable(dust3d_glb_textured_export_tests tests/core/glb_textured_export_tests.cc)
+    target_include_directories(dust3d_glb_textured_export_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} third_party)
+    target_link_libraries(dust3d_glb_textured_export_tests PRIVATE dust3d_engine)
+    add_test(NAME glb_textured_export_contracts COMMAND dust3d_glb_textured_export_tests)
+    set_tests_properties(glb_textured_export_contracts PROPERTIES TIMEOUT 60)
     add_executable(dust3d_obj_imported_geometry_tests tests/core/obj_imported_geometry_tests.cc)
     target_include_directories(dust3d_obj_imported_geometry_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} native/Engine)
     target_link_libraries(dust3d_obj_imported_geometry_tests PRIVATE dust3d_engine)
@@ -1446,7 +1451,7 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/swift/SourceBakedMipSmoke.swift"
                 "$<TARGET_FILE:dust3d_engine>" "$<TARGET_FILE:dust3d_core>"
                 "$<TARGET_FILE:dust3d_remesher>" "$<TARGET_FILE:dust3d_triangle>"
-                -lc++ -o "${DUST3D_SWIFT_MIP_CONSUMER}"
+                -lc++ -lz -o "${DUST3D_SWIFT_MIP_CONSUMER}"
             DEPENDS tests/swift/SourceBakedMipSmoke.swift native/Engine/include/Dust3DBridge.h
                 dust3d_engine dust3d_core dust3d_remesher dust3d_triangle
             VERBATIM)

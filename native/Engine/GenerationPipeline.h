@@ -54,8 +54,12 @@ namespace native {
         std::unique_ptr<OwnedObjDocument>* objDocument = nullptr;
         /// OBJ root/capacity quota; zero64MiB, maximum256MiB. Ignored without objDocument.
         size_t maximumObjPayloadBytes = 0;
+        /// Optional owned GLB. With `uvs` and `baked` it carries the baked atlas as embedded
+        /// PNG textures; without them it carries vertex colors. Supplying only one is rejected.
         std::vector<uint8_t>* glbDocument = nullptr;
         size_t maximumGlbBytes = 64 * 1024 * 1024;
+        /// Aggregate embedded PNG quota for a textured GLB; 57 bytes to 64 MiB.
+        size_t maximumGlbPngBytes = 64 * 1024 * 1024;
         /// Original export skips float conversion and render descriptors. Requires an export
         /// owner and rejects source/surface/source-bake outputs. UVs/bake prepare export maps only.
         /// rigInputOnly requires rigInput, forbids other output hooks/images and skips
