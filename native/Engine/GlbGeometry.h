@@ -353,8 +353,8 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     if (textures) {
         document["images"] = std::move(images);
         document["textures"] = std::move(textureTable);
-        // Qt's sampler: linear, mipmapped, mirrored at the atlas border.
-        document["samplers"] = Json::array({ { { "magFilter", 9729 }, { "minFilter", 9987 }, { "wrapS", 33648 }, { "wrapT", 33648 } } });
+        // Qt's sampler: linear, mipmapped when the atlas allows it, mirrored at the atlas border.
+        document["samplers"] = Json::array({ { { "magFilter", 9729 }, { "minFilter", textures->canUseMipmaps ? 9987 : 9729 }, { "wrapS", 33648 }, { "wrapT", 33648 } } });
     }
     // Every joint of every clip adds table rows, so animated files need more JSON than the importer reads.
     const auto jsonLimit = rigWriter ? maximumAnimatedGlbJsonBytes : maximumGlbJsonBytes;

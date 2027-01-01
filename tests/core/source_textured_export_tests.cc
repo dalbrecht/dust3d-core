@@ -167,6 +167,7 @@ void importedModelKeepsItsSurface(const Bytes& bytes)
     const auto& material = file.json.at("materials").at(0);
     require(material.at("alphaMode") == "MASK" && material.at("alphaCutoff") == 0.375 && material.at("doubleSided") == true,
         "The imported alpha and side settings must survive");
+    require(file.json.at("samplers").size() == 1 && file.json.at("samplers").at(0).at("minFilter") == 9729, "Mipmaps would blend the packed source triangles");
     const auto& surface = material.at("pbrMetallicRoughness");
     require(file.image(surface.at("baseColorTexture")) == referencePng(baked.get(), DUST3D_TEXTURE_COLOR), "The color map must equal the source bake");
     require(file.image(material.at("emissiveTexture")) == referencePng(baked.get(), DUST3D_TEXTURE_EMISSIVE), "The emissive map must equal the source bake");

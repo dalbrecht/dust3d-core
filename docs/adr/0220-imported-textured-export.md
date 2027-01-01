@@ -18,6 +18,10 @@ material and primitive. All primitives share one set of corner attributes and on
 blends only when its own color is translucent, so one imported cutout does not change the rest of the model. A document
 with one policy still writes one primitive without indices.
 
+The atlas packs a chart for each imported triangle, and ordinary mipmaps would blend neighboring charts. The GLB sampler
+therefore filters linearly without mipmaps. FBX has no such setting, so an importer that builds mipmaps can show seams
+at a distance.
+
 FBX keeps its single material. It has no standard cutoff or side setting, so those are left out.
 
 The source bake now accepts a color image on an imported part's component, which ADR 0024 refused. Qt saves a model's

@@ -28,6 +28,8 @@ struct GlbTextures {
     std::vector<SourceTexturePolicy> materials;
     /// With `materials`, one material index for each original triangle.
     std::vector<uint32_t> triangleMaterials;
+    /// A source bake packs a chart for each imported triangle, so ordinary mipmaps would blend neighbors.
+    bool canUseMipmaps = true;
 };
 
 /// Pack separate scalar maps the way glTF reads them. Either map can be absent, but not both.

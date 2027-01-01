@@ -133,6 +133,7 @@ namespace native {
                 sourceAtlas = originalSourceAtlas(object, sourceOriginals, *outputs.sourceBaked);
             if (outputs.glbDocument && sourceAtlas) {
                 auto textures = makeGlbTextures(object, *sourceAtlas, outputs.sourceBaked->maps, outputs.maximumGlbPngBytes, outputs.cancellation);
+                textures.canUseMipmaps = outputs.sourceBaked->maximumSamplingLod > 0;
                 assignSourceMaterials(object, sourceOriginals, *outputs.sourceBaked, textures);
                 prepared.glb = encodeGlbGeometry(object, outputs.maximumGlbBytes, outputs.cancellation, generated, &textures, outputs.glbRig);
             }
