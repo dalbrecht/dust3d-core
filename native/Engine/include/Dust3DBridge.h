@@ -1021,6 +1021,44 @@ size_t dust3d_obj_export_payload_bytes(const Dust3DObjExport* output);
 /** Borrow parser diagnostic until destroy; empty string for NULL. */
 const char* dust3d_obj_export_warning(const Dust3DObjExport* output);
 
+typedef struct Dust3DGlbExport Dust3DGlbExport;
+/** Logical output quota includes the owner and retained buffer capacities.
+ * Zero selects 64 MiB. Maximum 256 MiB. Excludes generation and encoder workspace.
+ */
+typedef struct Dust3DGlbExportOptions {
+    size_t struct_size;
+    size_t maximum_output_payload_bytes;
+    const Dust3DCancellationToken* cancellation;
+} Dust3DGlbExportOptions;
+/** Generate original static procedural triangles and encode an owned GLB container.
+ * Imports, authored rigs and bone assignments, clips, textures, surface effects,
+ * nondefault material channels and non-solid hollow thickness reject.
+ * Procedural sRGB colors are encoded as linear GLB RGB with unchanged alpha.
+ * Mixed UV coverage uses the UV origin for unmapped corners.
+ * Valid exports with more than 250,000 expanded positions exceed the Core import vertex limit.
+ * @param bytes Complete readable archive borrowed until return.
+ * @param size Archive byte count, at most 64 MiB.
+ * @param options Required correctly sized options, borrowed until return.
+ * @param error Optional initialized typed status and original cause; no exceptions cross C.
+ * @return Independent owned handle, NULL on error/cancellation. No partial output.
+ * Encodes float positions, optional corner attributes, and equipment part metadata.
+ * This entry point supports unskinned procedural geometry without baked textures.
+ * Cancellation is cooperative at phase boundaries, geometry batches and JSON writes.
+ * Engine lock acquisition, parsing, generation and final container copying run to completion.
+ * Example: zero options, set struct_size, load, copy bytes/count, destroy.
+ */
+Dust3DGlbExport* dust3d_glb_export_load(const uint8_t* bytes, size_t size, const Dust3DGlbExportOptions* options, Dust3DError* error);
+/** Release owned storage. NULL accepted. */
+void dust3d_glb_export_destroy(Dust3DGlbExport* output);
+/** Borrow bytes until destroy; NULL for NULL owner. Never free separately. */
+const uint8_t* dust3d_glb_export_bytes(const Dust3DGlbExport* output);
+/** Byte count; zero for NULL. */
+size_t dust3d_glb_export_byte_count(const Dust3DGlbExport* output);
+/** Logical retained owner/warning/byte capacity; zero for NULL. */
+size_t dust3d_glb_export_payload_bytes(const Dust3DGlbExport* output);
+/** Borrow the export warning until destroy; empty string for NULL. */
+const char* dust3d_glb_export_warning(const Dust3DGlbExport* output);
+
 /** Independent immutable copy of inherited animation declarations; destroy with the matching function.
  * No rig, mesh, pose, animation or sound generator is invoked by this API.
  * Keep the owner alive for every borrowed read; finish readers before destroying it.
