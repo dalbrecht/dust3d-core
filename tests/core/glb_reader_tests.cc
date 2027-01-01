@@ -84,7 +84,8 @@ dust3d::native::GlbAsset requireOmissions(const std::vector<uint8_t>& bytes, con
     std::string found;
     for (const auto& omission : result.omissions)
         found += omission + "; ";
-    require(result.omissions == expected, "Unexpected omissions: " + found);
+    if (result.omissions != expected)
+        throw std::runtime_error("Unexpected omissions: " + found);
     return result;
 }
 

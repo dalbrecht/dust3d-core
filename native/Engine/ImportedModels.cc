@@ -37,7 +37,7 @@ namespace native {
             budget.accountDynamicFields(model.vertices, model.vertexNormals, model.faces, model.triangleUvs, model.vertexColors, model.triangleCornerUvs);
             if (asset.image)
                 budget.accountDynamicFields(asset.image->mimeType, asset.image->bytes);
-            // Omissions are a few fixed phrases, so they need no separate charge.
+            // Omissions are a few fixed phrases that load() moves into the warning, so they need no charge.
         }
     }
     void ImportedModels::load(Snapshot& snapshot, const std::vector<ModelAssetView>& assets, std::string& warning)
@@ -86,8 +86,10 @@ namespace native {
             part.second["importedModelId"] = identity;
         }
         std::set<std::string> omissions;
-        for (const auto& entry : decoded)
-            omissions.insert(entry.second.omissions.begin(), entry.second.omissions.end());
+        for (auto& entry : decoded) {
+            omissions.merge(entry.second.omissions);
+            entry.second.omissions.clear();
+        }
         m_assets = std::move(decoded);
         if (hasGeometry() && m_geometryMode == GlbGeometryMode::renderable) {
             if (!warning.empty())

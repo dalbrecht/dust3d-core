@@ -90,7 +90,7 @@ namespace native {
                 for (auto* field = row->first_attribute(); field; field = field->next_attribute()) {
                     if (!fields.emplace(std::string(field->name(), field->name_size()),
                                    std::string(field->value(), field->value_size()))
-                            .second)
+                             .second)
                         throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Duplicate selected animation attribute.");
                 }
             }
@@ -272,7 +272,7 @@ namespace native {
                     || !String::valueOrEmpty(part.second, "emissive").empty();
             });
             if (hasArchivedImages || surfaceDetails || componentColors || partMaterials || (imports && imports->hasGeometry()))
-                warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted.";
+                warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted." + (warning.empty() ? "" : " " + warning);
         }
         return snapshot;
     }

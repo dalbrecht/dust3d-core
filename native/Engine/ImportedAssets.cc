@@ -21,7 +21,9 @@ struct Material {
     GlbAsset asset;
     void accountDynamicPayload(RetainedPayloadBudget& budget) const noexcept
     {
-        const auto& [model, baseColor, metallic, roughness, emissive, alphaMode, alphaCutoff, isDoubleSided, sampler, image] = asset;
+        const auto& [model, baseColor, metallic, roughness, emissive, alphaMode, alphaCutoff, isDoubleSided, sampler, image, omissions] = asset;
+        // ImportedModels moved the omissions into its warning, so this copy holds no payload.
+        static_cast<void>(omissions);
         const auto& [vertices, normals, faces, uvs, colors, cornerUvs] = model;
         budget.accountDynamicFields(identity, vertices, normals, faces, uvs, colors, cornerUvs);
         if (image)
