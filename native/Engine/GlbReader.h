@@ -24,6 +24,8 @@ namespace native {
         uint32_t wrapS = 10497;
         uint32_t wrapT = 10497;
     };
+    enum class GlbGeometryMode { renderable,
+        originalIndexed };
     struct GlbAsset {
         MeshGenerator::ImportedModelData model;
         std::array<double, 4> baseColor { 1, 1, 1, 1 };
@@ -45,7 +47,7 @@ namespace native {
     // failures propagate to the existing exception-containing C boundary on adoption.
     // Scene transforms, skinning, morph targets and multiple materials are explicit
     // unsupported representations, never silently flattened or omitted.
-    GlbAsset readGlb(const uint8_t* bytes, size_t size);
+    GlbAsset readGlb(const uint8_t* bytes, size_t size, GlbGeometryMode geometryMode = GlbGeometryMode::renderable);
 }
 }
 #endif

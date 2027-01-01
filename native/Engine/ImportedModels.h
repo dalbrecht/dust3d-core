@@ -19,9 +19,14 @@ namespace native {
     class ImportedModels {
     public:
         static constexpr size_t maximumPayloadBytes = 64 * 1024 * 1024;
+        explicit ImportedModels(GlbGeometryMode geometryMode = GlbGeometryMode::renderable)
+            : m_geometryMode(geometryMode)
+        {
+        }
         /// Resolve required ImportedModel parts and normalize brace aliases only in
         /// the derived generation snapshot. Throws DocumentError with original cause.
         void load(Snapshot& snapshot, const std::vector<ModelAssetView>& assets, std::string& warning);
+        bool hasGeometry() const { return !m_assets.empty(); }
         /// Inspect before takeGeometry: true when decoded glTF provides a linear vertex-color channel.
         bool hasVertexColors(const std::string& identity) const;
         /// Transfer geometry to one generator; material owners remain alive locally.
@@ -30,6 +35,7 @@ namespace native {
         std::map<std::string, GlbAsset> takeAssets();
 
     private:
+        GlbGeometryMode m_geometryMode;
         std::map<std::string, GlbAsset> m_assets;
     };
 }

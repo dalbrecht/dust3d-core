@@ -999,14 +999,14 @@ typedef struct Dust3DObjExportOptions {
     size_t maximum_output_payload_bytes;
     const Dust3DCancellationToken* cancellation;
 } Dust3DObjExportOptions;
-/** Generate serialized procedural original geometry and encode OBJ v/f polygons.
+/** Generate original procedural and supported imported geometry and encode OBJ v/f polygons.
  * @param bytes Complete readable archive borrowed until return.
  * @param size Archive byte count; existing archive bounds apply.
  * @param options Required correctly sized options, borrowed until return.
  * @param error Optional initialized typed status and original cause; no exceptions cross C.
  * @return Independent owned handle, NULL on error/cancellation. No partial output.
  * Preserves original double positions and triangle/quad indices; no float preview,
- * normals, UVs, materials, rig, animation, imported GLB models or files.
+ * normals, UVs, materials, rig, animation or files. Supported GLB imports retain shared source indices.
  * Example: zero options, set struct_size, load, copy bytes/count, destroy.
  */
 Dust3DObjExport* dust3d_obj_export_load(const uint8_t* bytes, size_t size, const Dust3DObjExportOptions* options, Dust3DError* error);

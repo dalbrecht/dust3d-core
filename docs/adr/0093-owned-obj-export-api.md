@@ -5,9 +5,11 @@ Status: Local implementation; review and full M7 acceptance pending (#99).
 Expose sized Dust3DObjExportOptions and an independent immutable opaque owner.
 Generate under the shared engine lock with originalExport preparation, preserving
 original double vertices and triangle/quad indices without float preview storage.
-No import owner is supplied, so imported model assets reject before GLB decoding.
-The API returns geometry-only v/f text; UVs, normals, materials, rig and animation
-are not silently advertised. No filesystem operations or Apple pin changes occur.
+Supported imported GLB geometry now uses the same validated archive reader and
+retains its shared source indices. Rendering still expands corners for flat
+normals when needed. The API returns geometry-only v/f text and reports omitted
+materials, textures and procedural surface details. UVs, normals, rig and animation
+are outside the OBJ output contract. No filesystem operations or Apple pin changes occur.
 
 Admit the output quota before generation (default64MiB, maximum256MiB), charge
 owner and diagnostic capacity first, and pass the remaining budget to the OBJ

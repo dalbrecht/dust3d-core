@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Cancellation.h"
 #include "GenerationPipeline.h"
+#include "ImportedModels.h"
 #include "ObjDocument.h"
 #include <dust3d/base/retained_payload_budget.h>
 struct Dust3DObjExport {
@@ -23,8 +24,9 @@ Dust3DObjExport* dust3d_obj_export_load(const uint8_t* bytes, size_t size, const
         std::lock_guard<std::mutex> lock(engineMutex());
         checkCancellation(options->cancellation);
         std::string warning;
-        // Imported model assets reject before decoding: no import owner is supplied.
-        auto snapshot = readDocument(bytes, size, warning);
+        // Keep decoded import owners alive through original double/polygon generation.
+        ImportedModels imports(GlbGeometryMode::originalIndexed);
+        auto snapshot = readDocumentForOriginalObj(bytes, size, warning, imports);
         RetainedPayloadBudget overhead(maximum);
         overhead.tryAdd(sizeof(Dust3DObjExport));
         overhead.accountDynamic(warning);
@@ -36,7 +38,7 @@ Dust3DObjExport* dust3d_obj_export_load(const uint8_t* bytes, size_t size, const
         outputs.objDocument = &document;
         outputs.maximumObjPayloadBytes = maximum - overhead.usedBytes();
         outputs.cancellation = options->cancellation;
-        (void)generateMesh(std::move(snapshot), warning, nullptr, nullptr, nullptr, outputs);
+        (void)generateMesh(std::move(snapshot), warning, &imports, nullptr, nullptr, outputs);
         checkCancellation(options->cancellation);
         auto owner = std::make_unique<Dust3DObjExport>(Dust3DObjExport { std::move(document), std::move(warning), 0 });
         RetainedPayloadBudget retained(maximum);

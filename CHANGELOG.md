@@ -4,6 +4,7 @@
 
 - Retain base textures when the native source baker cannot prove chart ownership for mip filtering.
 - Add a bounded Core GLB exporter for static procedural geometry.
+- Preserve shared indices from supported imported GLB geometry in geometry-only OBJ exports.
 
 - Match reference pose and animated FBX timing for source durations from 0.001 to 600 seconds and normalize authored one-frame clips before native work admission; retain existing audio and payload limits.
 

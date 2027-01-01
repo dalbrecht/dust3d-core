@@ -38,7 +38,9 @@ class ExportCliTests(unittest.TestCase):
         self.assertTrue(result.stdout.endswith('\n'))
         records = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(len(records), 2)
-        for index, (record, output) in enumerate(zip(records, (obj, fbx)), 1):
+        # The fixture has authored colors, which OBJ geometry cannot carry.
+        diagnostics = ('OBJ contains geometry only. Materials, textures, and procedural surface details are omitted.', '')
+        for index, (record, output, diagnostic) in enumerate(zip(records, (obj, fbx), diagnostics), 1):
             human_output = self.directory / ('human' + output.suffix)
             human = self.run_export(self.source, human_output)
             self.assertEqual(human.returncode, 0, human.stderr)
@@ -47,7 +49,7 @@ class ExportCliTests(unittest.TestCase):
                 'version': 1, 'jobIndex': index, 'jobCount': 2,
                 'source': str(self.source), 'destination': str(output),
                 'format': output.suffix[1:], 'mode': 'geometry',
-                'committed': True, 'byteCount': output.stat().st_size, 'diagnostic': '',
+                'committed': True, 'byteCount': output.stat().st_size, 'diagnostic': diagnostic,
             })
         self.assert_unchanged()
 
