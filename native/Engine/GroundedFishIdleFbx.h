@@ -13,6 +13,24 @@ struct FishIdleFbxClipInput {
     std::string clipType = "FishIdle";
 };
 
+/// Everything a file writer needs from one grounded rig and its evaluated clips.
+struct GroundedClips {
+    FinalRigGeneration final;
+    RigStructure rig;
+    std::vector<RigAnimationClip> clips;
+    /// Retained quota left after the rig and staged keys.
+    size_t remainingBytes = 0;
+};
+
+/// Evaluate clips on the grounded rig whose weights the returned Object carries.
+/// No clips is valid and yields the rest pose alone.
+GroundedClips prepareGroundedClips(const GeneratedRigInput&, const RigStructure&,
+    const std::vector<FishIdleFbxClipInput>&, const RigFinalDataOptions&);
+
+/// Read unique authored clips in request order and check that they match the authored rig.
+std::vector<FishIdleFbxClipInput> readSelectedClips(const uint8_t* archive, size_t archiveSize,
+    const std::vector<std::string_view>& requested, const std::atomic_bool* cancellation, std::string& rigType);
+
 struct FishIdleFbxBakeInput {
     const Snapshot& authored;
     Dust3DBakeOptions options;

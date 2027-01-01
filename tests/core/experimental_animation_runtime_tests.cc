@@ -10,6 +10,7 @@
 #include <string_view>
 
 void checkFishIdlePCMOwner();
+void checkSelectedAnimatedGlbOwner();
 void checkSelectedFishIdleFbxOwner();
 
 static void checkAuthoredDecimalCompatibility()
@@ -44,5 +45,6 @@ int main()
     checkAuthoredDecimalCompatibility();
     checkFishIdlePCMOwner();
     checkSelectedFishIdleFbxOwner();
-    std::cout << "Private animation pose, PCM, and FBX ownership passed\n";
+    checkSelectedAnimatedGlbOwner();
+    std::cout << "Private animation pose, PCM, FBX, and GLB ownership passed\n";
 }

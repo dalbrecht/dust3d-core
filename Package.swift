@@ -220,6 +220,7 @@ package.targets.append(
         sources: [
             "dust3d/animation/animation_generator.cc",
             "dust3d/animation/sound_event_detector.cc",
+            "native/Engine/ExperimentalAnimatedGlb.cc",
             "native/Engine/ExperimentalFishIdle.cc",
             "native/Engine/ExperimentalFishIdleFbx.cc",
             "native/Engine/FishIdleEvaluation.cc",

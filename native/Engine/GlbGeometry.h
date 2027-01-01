@@ -5,6 +5,7 @@
 #include "Cancellation.h"
 #include "GlbContainer.h"
 #include "GlbPartMetadata.h"
+#include "GlbRig.h"
 #include "GlbTextures.h"
 #include <cmath>
 #include <cstring>
@@ -54,12 +55,12 @@ private:
 /// Encode original static triangles, retaining available corner attributes.
 /// Textures replace vertex colors and procedural UVs. Textured output also keeps triangles
 /// that collapse at float precision, because a dense model can contain such slivers.
+/// A rig adds skin weights, joints and clips. Without one, bound geometry is rejected.
 inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maximumBytes,
-    const Dust3DCancellationToken* cancellation, const Snapshot* snapshot = nullptr, const GlbTextures* textures = nullptr)
+    const Dust3DCancellationToken* cancellation, const Snapshot* snapshot = nullptr, const GlbTextures* textures = nullptr, const GlbRig* rig = nullptr)
 {
     checkCancellation(cancellation);
-    if (!object.vertexBone1.empty() || !object.vertexBone2.empty()
-        || !object.vertexBone3.empty() || !object.vertexBone4.empty())
+    if (!rig && (!object.vertexBone1.empty() || !object.vertexBone2.empty() || !object.vertexBone3.empty() || !object.vertexBone4.empty()))
         throw std::invalid_argument("Static GLB export cannot encode skin bindings");
     const bool hasParts = object.triangleComponentIds.size() == object.triangles.size();
     const auto* normals = object.triangleVertexNormals();
@@ -80,7 +81,8 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
         || (cornerColors && object.triangleVertexColors.size() != object.triangles.size()))
         throw std::invalid_argument("GLB colors must align with geometry");
     const bool hasColors = vertexColors || cornerColors;
-    const size_t stride = 36 + (hasParts ? 12 : 0) + (normals ? 36 : 0) + (hasUvs ? 24 : 0) + (hasColors && !textures ? 48 : 0);
+    const size_t stride = 36 + (hasParts ? 12 : 0) + (normals ? 36 : 0) + (hasUvs ? 24 : 0) + (hasColors && !textures ? 48 : 0) + (rig ? 72 : 0);
+    const auto rigWriter = rig ? std::make_optional<GlbRigWriter>(*rig, cancellation) : std::nullopt;
     if (object.triangles.empty() || object.triangles.size() > std::min<size_t>(maximumBytes, UINT32_MAX) / stride)
         throw std::length_error("GLB geometry exceeds its bounds");
 
@@ -200,6 +202,29 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
         }
         addAttribute("TEXCOORD_0", "VEC2", offset);
     }
+    if (rigWriter) {
+        const auto offset = binary.size();
+        for (const auto& triangle : object.triangles) {
+            checkBatch();
+            for (const auto vertex : triangle) {
+                for (const auto joint : rigWriter->weights(object, vertex).joints) {
+                    binary.push_back(static_cast<uint8_t>(joint));
+                    binary.push_back(static_cast<uint8_t>(joint >> 8));
+                }
+            }
+        }
+        addAttribute("JOINTS_0", "VEC4", offset);
+        accessors.back()["componentType"] = 5123;
+        const auto weightOffset = binary.size();
+        for (const auto& triangle : object.triangles) {
+            checkBatch();
+            for (const auto vertex : triangle) {
+                for (const auto weight : rigWriter->weights(object, vertex).weights)
+                    appendFloat(weight);
+            }
+        }
+        addAttribute("WEIGHTS_0", "VEC4", weightOffset);
+    }
     bool hasTransparency = false;
     if (hasColors) {
         const auto offset = binary.size();
@@ -235,6 +260,12 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     Json material = { { "pbrMetallicRoughness", { { "metallicFactor", 0 }, { "roughnessFactor", 1 } } } };
     if (hasTransparency)
         material["alphaMode"] = "BLEND";
+    Json document = Json::object();
+    if (rigWriter) {
+        if (rigWriter->binaryBytes() > std::min<size_t>(maximumBytes, UINT32_MAX) - std::min<size_t>(maximumBytes, binary.size()))
+            throw std::length_error("GLB animation exceeds the output quota");
+        rigWriter->write(binary, appendFloat, views, accessors, document);
+    }
     Json images = Json::array();
     Json textureTable = Json::array();
     if (textures) {
@@ -266,18 +297,26 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
             material["emissiveFactor"] = Json::array({ 1, 1, 1 });
         }
     }
-    Json document { { "asset", { { "version", "2.0" } } }, { "scene", 0 },
-        { "scenes", Json::array({ { { "nodes", Json::array({ 0 }) } } }) },
-        { "nodes", Json::array({ { { "mesh", 0 } } }) }, { "meshes", Json::array({ mesh }) },
-        { "buffers", Json::array({ { { "byteLength", binary.size() } } }) },
-        { "bufferViews", views }, { "accessors", accessors }, { "materials", Json::array({ material }) } };
+    document["asset"] = { { "version", "2.0" } };
+    document["scene"] = 0;
+    if (!rigWriter) {
+        document["scenes"] = Json::array({ { { "nodes", Json::array({ 0 }) } } });
+        document["nodes"] = Json::array({ { { "mesh", 0 } } });
+    }
+    document["meshes"] = Json::array({ mesh });
+    document["buffers"] = Json::array({ { { "byteLength", binary.size() } } });
+    document["bufferViews"] = std::move(views);
+    document["accessors"] = std::move(accessors);
+    document["materials"] = Json::array({ material });
     if (textures) {
         document["images"] = std::move(images);
         document["textures"] = std::move(textureTable);
         // Qt's sampler: linear, mipmapped, mirrored at the atlas border.
         document["samplers"] = Json::array({ { { "magFilter", 9729 }, { "minFilter", 9987 }, { "wrapS", 33648 }, { "wrapT", 33648 } } });
     }
-    GlbJsonBuffer json(std::min(maximumGlbJsonBytes, glbJsonByteLimit(binary.size(), maximumBytes)), cancellation);
+    // Every joint of every clip adds table rows, so animated files need more JSON than the importer reads.
+    const auto jsonLimit = rigWriter ? maximumAnimatedGlbJsonBytes : maximumGlbJsonBytes;
+    GlbJsonBuffer json(std::min(jsonLimit, glbJsonByteLimit(binary.size(), maximumBytes)), cancellation);
     std::ostream stream(&json);
     // Use the vendored compact serializer. Rethrow a write failure instead of continuing with a partial chunk.
     stream.exceptions(std::ios::badbit | std::ios::failbit);

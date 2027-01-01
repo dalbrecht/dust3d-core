@@ -106,6 +106,29 @@ int main()
         Dust3DMesh polygonMetadata;
         prepareGeneratedObject(polygonsOnly, nullptr, polygonMetadata, polygonOutputs);
         require(polygons && polygonMetadata.vertices.capacity() == 0, "Original polygon export required preview triangles");
+        // Mesh booleans can leave a sliver that belongs to no component and has no atlas chart.
+        const Uuid component("{00000000-0000-4000-8000-000000000001}");
+        Snapshot painted;
+        painted.components[to_string(component)]["color"] = "#ff0000";
+        auto sliver = ordinary;
+        sliver.vertices.push_back({ 1, 1, 0 });
+        sliver.triangles = { { 0, 1, 2 }, { 1, 3, 2 } };
+        sliver.triangleProceduralUvs = { ProceduralTriangleUv { component, { Vector2(0, 0), Vector2(1, 0), Vector2(0, 1) } }, std::nullopt };
+        sliver.triangleComponentIds = { component, Uuid() };
+        UvMetadata atlas(painted, 1024 * 1024);
+        std::unique_ptr<FbxGeometrySelection> completed;
+        GenerationOutputs atlasOutputs;
+        atlasOutputs.purpose = GenerationPurpose::originalExport;
+        atlasOutputs.fbxGeometry = &completed;
+        atlasOutputs.useFbxAtlasUvs = true;
+        atlasOutputs.uvs = &atlas;
+        Dust3DMesh atlasMetadata;
+        prepareGeneratedObject(sliver, &painted, atlasMetadata, atlasOutputs);
+        require(completed && completed->object().triangles.size() == 2, "One unpacked sliver blocked or dropped FBX geometry");
+        const auto& corners = *completed->object().triangleVertexUvs();
+        const auto center = (corners[0][0] + corners[0][1] + corners[0][2]) / 3.0;
+        for (const auto& uv : corners[1])
+            require(std::abs(uv.x() - center.x()) < 1e-12 && std::abs(uv.y() - center.y()) < 1e-12, "An unpacked sliver must use one neighboring texel");
         std::cout << "Original exports are independent of float preview validity\n";
         return 0;
     } catch (const std::exception& cause) {

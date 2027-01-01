@@ -6,6 +6,7 @@ if(BUILD_TESTING AND DUST3D_BUILD_EXPERIMENTAL_ANIMATION_TESTS)
     add_library(dust3d_experimental_animation STATIC
         "${PROJECT_SOURCE_DIR}/dust3d/animation/animation_generator.cc"
         "${PROJECT_SOURCE_DIR}/dust3d/animation/sound_event_detector.cc"
+        "${PROJECT_SOURCE_DIR}/native/Engine/ExperimentalAnimatedGlb.cc"
         "${PROJECT_SOURCE_DIR}/native/Engine/ExperimentalFishIdle.cc"
         "${PROJECT_SOURCE_DIR}/native/Engine/ExperimentalFishIdleFbx.cc"
         "${PROJECT_SOURCE_DIR}/native/Engine/FishIdleEvaluation.cc"
@@ -175,9 +176,10 @@ if(BUILD_TESTING AND DUST3D_BUILD_EXPERIMENTAL_ANIMATION_TESTS)
     add_executable(dust3d_experimental_animation_tests
         "${PROJECT_SOURCE_DIR}/tests/core/experimental_animation_runtime_tests.cc"
         "${PROJECT_SOURCE_DIR}/tests/core/fish_idle_pcm_owner_source_contract.cc"
+        "${PROJECT_SOURCE_DIR}/tests/core/selected_animated_glb_owner_source_contract.cc"
         "${PROJECT_SOURCE_DIR}/tests/core/selected_fish_idle_fbx_owner_source_contract.cc"
         "${fixture}")
-    target_include_directories(dust3d_experimental_animation_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_include_directories(dust3d_experimental_animation_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/third_party")
     target_link_libraries(dust3d_experimental_animation_tests PRIVATE dust3d_experimental_animation)
     if(MSVC)
         target_compile_options(dust3d_experimental_animation_tests PRIVATE /UNDEBUG)

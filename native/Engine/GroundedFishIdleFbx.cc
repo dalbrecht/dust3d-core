@@ -14,13 +14,13 @@ namespace {
     void checkExportCancellation(const std::atomic_bool* cancellation)
     {
         if (cancellation && cancellation->load(std::memory_order_relaxed))
-            throw DocumentError(DUST3D_STATUS_CANCELLED, "Grounded FishIdle FBX export was cancelled.");
+            throw DocumentError(DUST3D_STATUS_CANCELLED, "Animation export was cancelled.");
     }
 
     void charge(size_t& remaining, size_t count, size_t stride = 1)
     {
         if (count > remaining / stride)
-            throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Grounded FishIdle FBX exceeds its retained quota.");
+            throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Animation export exceeds its retained quota.");
         remaining -= count * stride;
     }
 
@@ -102,6 +102,14 @@ namespace {
         auto available = remaining;
         charge(available, name.size());
         charge(available, evaluated.animationType.size());
+        charge(available, evaluated.entryPose.size());
+        charge(available, evaluated.exitPose.size());
+        charge(available, evaluated.rootMotion.size());
+        charge(available, evaluated.events.size(), sizeof(RigAnimationEvent));
+        for (const auto& event : evaluated.events) {
+            charge(available, event.name.size());
+            charge(available, event.bone.size());
+        }
         charge(available, evaluated.frames.size(), sizeof(BoneAnimationFrame));
         for (const auto& frame : evaluated.frames) {
             checkExportCancellation(cancellation);
@@ -118,6 +126,14 @@ namespace {
         staged.animationType = evaluated.animationType;
         staged.durationSeconds = evaluated.durationSeconds;
         staged.loop = evaluated.loop;
+        staged.entryPose = evaluated.entryPose;
+        staged.exitPose = evaluated.exitPose;
+        staged.events = evaluated.events;
+        staged.rootMotion = evaluated.rootMotion;
+        staged.rootYawDegrees = evaluated.rootYawDegrees;
+        staged.movementSpeed = evaluated.movementSpeed;
+        staged.movementDirectionX = evaluated.movementDirectionX;
+        staged.movementDirectionZ = evaluated.movementDirectionZ;
         staged.frames.reserve(evaluated.frames.size());
         for (const auto& frame : evaluated.frames) {
             checkExportCancellation(cancellation);
@@ -126,6 +142,70 @@ namespace {
         clips.push_back(std::move(staged));
         return remaining - available;
     }
+}
+
+GroundedClips prepareGroundedClips(const GeneratedRigInput& input, const RigStructure& templateRig,
+    const std::vector<FishIdleFbxClipInput>& requests, const RigFinalDataOptions& options)
+{
+    for (const auto& request : requests) {
+        const auto expectedRig = evaluatedClipRig(request.clipType);
+        if (expectedRig.empty() || expectedRig != templateRig.type || request.name.empty()
+            || request.name.size() > 1024 || request.name.find('\0') != std::string::npos)
+            throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animation export requires matching clip rigs and bounded names.");
+    }
+
+    GroundedClips result;
+    result.final = generateFinalRigWithGroundedHandoff(input, templateRig, options,
+        [&](const RigStructure& grounded, const std::map<std::string, Matrix4x4>& inverse, size_t available) {
+            result.remainingBytes = chargeGroundedRig(grounded, available);
+            charge(result.remainingBytes, requests.size(), sizeof(RigAnimationClip));
+            result.rig = grounded;
+            result.clips.reserve(requests.size());
+            size_t remainingJointKeys = 1000000;
+            for (const auto& request : requests) {
+                checkExportCancellation(options.cancellation);
+                size_t stagedBytes = 0;
+                (void)evaluateFishIdle(grounded, inverse, request.parameters, result.remainingBytes, options.cancellation, [&](const RigAnimationClip& evaluated, size_t availableForKeys) {
+                            if (evaluated.frames.size() > remainingJointKeys / grounded.bones.size())
+                                throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Animation export exceeds its joint-key quota.");
+                            remainingJointKeys -= evaluated.frames.size() * grounded.bones.size();
+                            stagedBytes = stageClip(evaluated, request.name, availableForKeys, options.cancellation, result.clips);
+                            return stagedBytes; }, request.clipType);
+                charge(result.remainingBytes, stagedBytes);
+            }
+        });
+    return result;
+}
+
+std::vector<FishIdleFbxClipInput> readSelectedClips(const uint8_t* archive, size_t archiveSize,
+    const std::vector<std::string_view>& requested, const std::atomic_bool* cancellation, std::string& rigType)
+{
+    auto records = readSelectedAnimationMetadataBatch(archive, archiveSize, requested, &rigType);
+    std::vector<FishIdleFbxClipInput> clips;
+    clips.reserve(records.size());
+    for (size_t index = 0; index < records.size(); ++index) {
+        checkExportCancellation(cancellation);
+        auto& fields = records[index];
+        const auto clipType = fields["type"];
+        if (rigType.empty() || evaluatedClipRig(clipType) != rigType)
+            throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "The selected clip does not match its authored rig.");
+        const auto name = fields.find("name");
+        auto title = name == fields.end() || name->second.empty() ? std::string(requested[index]) : std::move(name->second);
+        if (title.size() > 1024 || title.find('\0') != std::string::npos)
+            throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Invalid selected clip name.");
+        for (const auto* field : { "id", "name", "type", "surfaceMaterial" })
+            fields.erase(field);
+        if (fields.size() > evaluatedClipParameterLimit(clipType) || std::any_of(fields.begin(), fields.end(), [](const auto& field) {
+                return field.first.empty() || field.first.size() > 64 || field.second.empty() || field.second.size() > 64;
+            }))
+            throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Invalid selected clip parameters.");
+        FishIdleFbxClipInput input;
+        input.name = std::move(title);
+        input.clipType = clipType;
+        input.parameters.values.insert(fields.begin(), fields.end());
+        clips.push_back(std::move(input));
+    }
+    return clips;
 }
 
 OwnedFbxDocument encodeGroundedFishIdleFbx(const GeneratedRigInput& input, const RigStructure& templateRig,
@@ -141,36 +221,10 @@ OwnedFbxDocument encodeGroundedFishIdleFbx(const GeneratedRigInput& input, const
         throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Animated FishIdle FBX exceeds its clip or writer quota.");
     if (bake && (material || !bake->options.maximum_uv_payload_bytes || !bake->options.maximum_bake_payload_bytes || (bake->options.cancellation ? &bake->options.cancellation->cancelled : nullptr) != options.cancellation))
         throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animated FBX requires explicit bake budgets and a matching cancellation token.");
-    for (const auto& request : requests) {
-        const auto expectedRig = evaluatedClipRig(request.clipType);
-        if (expectedRig.empty() || expectedRig != templateRig.type || request.name.empty()
-            || request.name.size() > 1024 || request.name.find('\0') != std::string::npos)
-            throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animated FBX requires matching clip rigs and bounded names.");
-    }
-
-    RigStructure groundedRig;
-    std::vector<RigAnimationClip> clips;
-    size_t remainingBytes = 0;
-    auto final = generateFinalRigWithGroundedHandoff(input, templateRig, options,
-        [&](const RigStructure& grounded, const std::map<std::string, Matrix4x4>& inverse, size_t available) {
-            remainingBytes = chargeGroundedRig(grounded, available);
-            charge(remainingBytes, requests.size(), sizeof(RigAnimationClip));
-            groundedRig = grounded;
-            clips.reserve(requests.size());
-            size_t remainingJointKeys = 1000000;
-            for (const auto& request : requests) {
-                checkExportCancellation(options.cancellation);
-                size_t stagedBytes = 0;
-                (void)evaluateFishIdle(grounded, inverse, request.parameters, remainingBytes, options.cancellation, [&](const RigAnimationClip& evaluated, size_t availableForKeys) {
-                            if (evaluated.frames.size() > remainingJointKeys / grounded.bones.size())
-                                throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Animated FishIdle FBX exceeds its joint-key quota.");
-                            remainingJointKeys -= evaluated.frames.size() * grounded.bones.size();
-                            stagedBytes = stageClip(evaluated, request.name, availableForKeys, options.cancellation, clips);
-                            return stagedBytes; }, request.clipType);
-                charge(remainingBytes, stagedBytes);
-            }
-        });
-
+    auto prepared = prepareGroundedClips(input, templateRig, requests, options);
+    const auto& final = prepared.final;
+    const auto& groundedRig = prepared.rig;
+    auto& remainingBytes = prepared.remainingBytes;
     checkExportCancellation(options.cancellation);
     charge(remainingBytes, final.data.vertices.size(), sizeof(GlbSkinWeights));
     std::vector<GlbSkinWeights> bindings;
@@ -188,15 +242,15 @@ OwnedFbxDocument encodeGroundedFishIdleFbx(const GeneratedRigInput& input, const
         }
         bindings.push_back(binding);
     }
-    PreparedFishIdleMaterial prepared;
+    PreparedFishIdleMaterial surface;
     if (bake)
-        prepared = prepareFishIdleMaterial(*final.object, input.snapshot(), *bake, remainingBytes);
+        surface = prepareFishIdleMaterial(*final.object, input.snapshot(), *bake, remainingBytes);
     if (!remainingBytes)
         throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Animated FishIdle FBX has no remaining output budget.");
     const auto writerLimit = limits.maximumPayloadBytes ? limits.maximumPayloadBytes : size_t { 64 * 1024 * 1024 };
     limits.maximumPayloadBytes = std::min(writerLimit, remainingBytes);
-    const auto& geometry = prepared.geometry ? prepared.geometry->object() : *final.object;
-    auto output = encodeFbxRestMeshScene(geometry, bake ? &prepared.material : material, groundedRig, bindings, limits, clips);
+    const auto& geometry = surface.geometry ? surface.geometry->object() : *final.object;
+    auto output = encodeFbxRestMeshScene(geometry, bake ? &surface.material : material, groundedRig, bindings, limits, prepared.clips);
     checkExportCancellation(options.cancellation);
     return output;
 }
