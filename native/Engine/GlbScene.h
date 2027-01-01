@@ -41,7 +41,7 @@ namespace native {
     /// Resolve the selected scene into mesh instances with composed global transforms, in depth-first order.
     /// @param document Parsed glTF JSON with an array of meshes.
     /// @return At least one instance. A document without nodes yields its only mesh, untransformed.
-    /// @throws DocumentError for malformed trees or transforms, collapsed transforms, skins or excess nodes.
+    /// @throws DocumentError for malformed trees or transforms, collapsed transforms or excess nodes.
     std::vector<GlbMeshInstance> readGlbScene(const nlohmann::json& document);
 }
 }

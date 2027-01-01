@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <dust3d/mesh/mesh_generator.h>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,8 @@ namespace native {
         bool isDoubleSided = false;
         std::optional<GlbSampler> sampler;
         std::optional<GlbEncodedImage> image;
+        /// Authored content this representation leaves out, as short phrases to show the user.
+        std::set<std::string> omissions;
     };
     /// Decode the selected scene of a bounded GLB into independent owners. No file/network I/O.
     /// Node transforms and mesh instances are applied to the returned geometry.
@@ -46,8 +49,8 @@ namespace native {
     /// @throws DocumentError for malformed, unsupported or over-budget input.
     // Throws DocumentError for malformed, unsupported or over-budget input; allocation
     // failures propagate to the existing exception-containing C boundary on adoption.
-    // Skinning, morph targets and multiple materials are explicit
-    // unsupported representations, never silently flattened or omitted.
+    // Animation, skinning, morph targets, extra materials, maps and attributes are left out
+    // and named in GlbAsset::omissions, never dropped silently.
     GlbAsset readGlb(const uint8_t* bytes, size_t size, GlbGeometryMode geometryMode = GlbGeometryMode::renderable);
 }
 }

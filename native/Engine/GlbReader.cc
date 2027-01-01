@@ -224,10 +224,8 @@ namespace native {
                 unsupported("only glTF 2.0 assets are supported");
             if (document.at("asset").count("minVersion") && document.at("asset").at("minVersion") != "2.0")
                 unsupported("asset requires an unsupported minimum version");
-            for (const char* key : { "skins", "animations", "extensionsRequired" }) {
-                if (document.count(key) && (!document.at(key).is_array() || !document.at(key).empty()))
-                    unsupported(std::string(key) + " is not supported");
-            }
+            if (document.count("extensionsRequired") && (!document.at("extensionsRequired").is_array() || !document.at("extensionsRequired").empty()))
+                unsupported("extensionsRequired is not supported");
         }
         double unitScalar(const Json& value)
         {
@@ -250,7 +248,7 @@ namespace native {
             const auto& material = indexed(document.at("materials"), *materialIndex);
             object(material);
             if (material.count("normalTexture") || material.count("occlusionTexture") || material.count("emissiveTexture"))
-                unsupported("additional imported material maps are not supported yet");
+                result.omissions.insert("extra texture maps");
             if (material.count("alphaMode")) {
                 const auto mode = material.at("alphaMode").get<std::string>();
                 if (mode == "OPAQUE")
@@ -285,7 +283,7 @@ namespace native {
             const auto& pbr = material.at("pbrMetallicRoughness");
             object(pbr);
             if (pbr.count("metallicRoughnessTexture"))
-                unsupported("imported metallic-roughness maps are not supported yet");
+                result.omissions.insert("extra texture maps");
             if (pbr.count("metallicFactor"))
                 result.metallic = unitScalar(pbr.at("metallicFactor"));
             if (pbr.count("roughnessFactor"))
@@ -304,8 +302,11 @@ namespace native {
                 return;
             const auto& binding = pbr.at("baseColorTexture");
             object(binding);
-            if (optionalNumber(binding, "texCoord") != 0 || binding.count("extensions"))
-                unsupported("texture coordinate transforms or sets are not supported yet");
+            if (optionalNumber(binding, "texCoord") != 0 || binding.count("extensions")) {
+                // Sampling the first UV set without the authored mapping would misplace the texture.
+                result.omissions.insert("color texture with a second UV set or a texture transform");
+                return;
+            }
             const auto& texture = indexed(document.at("textures"), number(binding.at("index")));
             object(texture);
             result.sampler.emplace();
@@ -337,6 +338,11 @@ namespace native {
         {
             validateRequirements(document);
             Decoder decoder(document, binary, binarySize);
+            GlbAsset result;
+            for (const auto& [key, omission] : { std::pair<const char*, const char*> { "skins", "skeleton" }, { "animations", "animation" } }) {
+                if (document.count(key) && !document.at(key).empty())
+                    result.omissions.insert(omission);
+            }
             const auto instances = readGlbScene(document);
             struct InstancedPrimitive {
                 size_t instance;
@@ -346,8 +352,6 @@ namespace native {
             for (size_t instance = 0; instance < instances.size(); ++instance) {
                 const auto& mesh = document.at("meshes").at(instances[instance].mesh);
                 object(mesh);
-                if (mesh.count("weights"))
-                    unsupported("morph weights are not supported yet");
                 const auto& primitives = mesh.at("primitives");
                 if (!primitives.is_array() || primitives.empty())
                     invalid("mesh has no primitives");
@@ -371,9 +375,20 @@ namespace native {
                 return table.size();
             };
             std::map<size_t, size_t> partCounts;
-            GlbAsset result;
+            // One imported model has one material, as in the Qt application: the first one drawn.
             std::optional<size_t> selectedMaterial;
-            bool firstPrimitive = true;
+            for (const auto& source : instancedPrimitives) {
+                object(*source.primitive);
+                if (!source.primitive->count("material"))
+                    continue;
+                const size_t material = number(source.primitive->at("material"));
+                indexed(document.at("materials"), material);
+                if (!selectedMaterial)
+                    selectedMaterial = material;
+                else if (material != *selectedMaterial)
+                    result.omissions.insert("extra materials");
+            }
+            bool selectedMaterialLacksUvs = false;
             bool hasVertexColors = false;
             std::map<std::array<size_t, 3>, size_t> canonicalPositions;
             std::map<std::pair<size_t, size_t>, std::vector<Vector3>> indexedPositions;
@@ -386,19 +401,18 @@ namespace native {
                 const auto& instance = instances[instanceIndex];
                 const auto& transform = instance.transform;
                 const bool isReflected = transform.isReflected();
-                object(primitive);
-                if (optionalNumber(primitive, "mode", 4) != 4 || primitive.count("targets"))
-                    unsupported("only triangle primitives without morph targets are supported");
-                const std::optional<size_t> material = primitive.count("material") ? std::optional<size_t>(number(primitive.at("material"))) : std::nullopt;
-                if (!firstPrimitive && material != selectedMaterial)
-                    unsupported("multiple primitive materials are not supported yet");
-                selectedMaterial = material;
-                firstPrimitive = false;
+                if (optionalNumber(primitive, "mode", 4) != 4)
+                    unsupported("only triangle primitives are supported");
+                if (primitive.count("targets"))
+                    result.omissions.insert("morph shapes");
                 const auto& attributes = primitive.at("attributes");
                 object(attributes);
                 for (auto it = attributes.begin(); it != attributes.end(); ++it) {
-                    if (it.key() != "POSITION" && it.key() != "NORMAL" && it.key() != "TEXCOORD_0" && it.key() != "COLOR_0" && it.key() != "_PART")
-                        unsupported("unsupported vertex attribute: " + it.key());
+                    // Tangents only orient normal maps, which are reported separately.
+                    if (it.key() == "JOINTS_0" || it.key() == "WEIGHTS_0")
+                        result.omissions.insert("skeleton");
+                    else if (it.key() != "POSITION" && it.key() != "NORMAL" && it.key() != "TANGENT" && it.key() != "TEXCOORD_0" && it.key() != "COLOR_0" && it.key() != "_PART")
+                        result.omissions.insert("extra vertex data");
                 }
                 const auto positionAccessor = number(attributes.at("POSITION"));
                 const auto positions = decoder.accessor(positionAccessor, "VEC3", maximumVertices);
@@ -466,15 +480,22 @@ namespace native {
                 const auto& positionAt = [&](size_t index) -> const Vector3& {
                     return indexedOutput ? cachedPositions->at(index) : result.model.vertices[base + index];
                 };
+                if (selectedMaterial && primitive.count("material") && number(primitive.at("material")) == *selectedMaterial && !attributes.count("TEXCOORD_0"))
+                    selectedMaterialLacksUvs = true;
                 std::vector<Vector3> normals(attributes.count("NORMAL") ? positions.count : 0);
+                std::vector<bool> lacksNormal(normals.size());
                 if (attributes.count("NORMAL")) {
                     const auto values = decoder.accessor(number(attributes.at("NORMAL")), "VEC3", maximumVertices);
                     if (values.count != positions.count)
                         invalid("normal and position counts differ");
                     for (size_t index = 0; index < values.count; ++index) {
                         normals[index] = Vector3(decoder.floating(values, index, 0), decoder.floating(values, index, 1), decoder.floating(values, index, 2));
-                        if (normals[index].length() < 1e-12)
-                            invalid("zero-length normal");
+                        if (normals[index].length() < 1e-12) {
+                            // Exporters write these beside zero-area triangles. The kept triangles supply a direction below.
+                            lacksNormal[index] = true;
+                            normals[index] = Vector3();
+                            continue;
+                        }
                         normals[index] = transform.normal(normals[index].normalized());
                     }
                 }
@@ -523,6 +544,19 @@ namespace native {
                     invalid("triangle index count is not divisible by three");
                 if (indices.size() / 3 > maximumFaces - result.model.faces.size())
                     limit("total triangle count exceeds budget");
+                // Exporters commonly leave zero-area triangles behind. They draw nothing and have no normal.
+                // Check the authored triangle, because a small node scale shrinks valid geometry.
+                size_t keptIndices = 0;
+                for (size_t index = 0; index < indices.size(); index += 3) {
+                    const auto origin = localPosition(indices[index]);
+                    if (Vector3::crossProduct(localPosition(indices[index + 1]) - origin, localPosition(indices[index + 2]) - origin).length() < 1e-12)
+                        continue;
+                    for (size_t corner = 0; corner < 3; ++corner)
+                        indices[keptIndices++] = indices[index + corner];
+                }
+                if (keptIndices != indices.size())
+                    result.omissions.insert("zero-area triangles");
+                indices.resize(keptIndices);
                 if (isReflected) {
                     for (size_t index = 0; index < indices.size(); index += 3)
                         std::swap(indices[index + 1], indices[index + 2]);
@@ -537,14 +571,16 @@ namespace native {
                 }
                 for (size_t index = 0; index < indices.size(); index += 3) {
                     const size_t a = indices[index], b = indices[index + 1], c = indices[index + 2];
-                    // Check the authored triangle, because a small node scale shrinks valid geometry.
                     const auto origin = localPosition(a);
                     const auto normal = Vector3::crossProduct(localPosition(b) - origin, localPosition(c) - origin);
-                    if (normal.length() < 1e-12)
-                        invalid("degenerate triangle");
                     result.model.faces.push_back({ base + a, base + b, base + c });
+                    const auto faceNormal = transform.normal((isReflected ? normal * -1.0 : normal).normalized());
                     if (synthesizeFlatNormals)
-                        faceNormals.push_back(transform.normal(isReflected ? normal * -1.0 : normal));
+                        faceNormals.push_back(faceNormal);
+                    for (const size_t vertex : { a, b, c }) {
+                        if (!lacksNormal.empty() && lacksNormal[vertex])
+                            normals[vertex] += faceNormal;
+                    }
                     result.model.triangleCornerUvs.push_back(std::nullopt);
                     if (!uvs.empty()) {
                         const std::array<Vector2, 3> corners { uvs[a], uvs[b], uvs[c] };
@@ -554,6 +590,10 @@ namespace native {
                         // corners are authoritative when source positions coincide.
                         result.model.triangleUvs.emplace(key, corners);
                     }
+                }
+                for (size_t index = 0; index < lacksNormal.size(); ++index) {
+                    if (lacksNormal[index])
+                        normals[index] = normals[index].length() < 1e-6 ? Vector3(0, 0, 1) : normals[index].normalized();
                 }
                 if (synthesizeFlatNormals) {
                     // glTF requires flat normals when NORMAL is absent. Shared indexed
@@ -609,12 +649,14 @@ namespace native {
                     result.model.vertexColors.insert(result.model.vertexColors.end(), colors.begin(), colors.end());
                 }
             }
+            if (result.model.faces.empty())
+                invalid("the model has no triangles with area");
             // An empty color array lets the inherited generator retain part colors.
             // Mixed primitives need aligned white defaults only when colors are present.
             if (!hasVertexColors)
                 result.model.vertexColors.clear();
             readMaterial(document, decoder, selectedMaterial, result);
-            if (result.image && std::any_of(result.model.triangleCornerUvs.begin(), result.model.triangleCornerUvs.end(), [](const auto& corners) { return !corners.has_value(); }))
+            if (result.image && selectedMaterialLacksUvs)
                 invalid("textured primitives require UVs on every triangle");
             return result;
         }

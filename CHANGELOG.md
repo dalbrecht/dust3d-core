@@ -9,6 +9,8 @@
 
 - Import GLB files whose models are moved, rotated, scaled, mirrored, nested or repeated in the scene, and files with several meshes that share one material (#64, #65).
 
+- Import GLB files that contain several materials, extra texture maps, extra vertex attributes, skeletons, animation, morph targets or zero-area triangles, and name the parts left out in the mesh warning (#66).
+
 - Match reference pose and animated FBX timing for source durations from 0.001 to 600 seconds and normalize authored one-frame clips before native work admission; retain existing audio and payload limits.
 
 - Preserve reference quiet-arm values for catalog-derived Biped walk directions in opt-in native animation evaluation.
