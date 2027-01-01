@@ -423,6 +423,13 @@ namespace native {
                 const auto positionAccessor = number(attributes.at("POSITION"));
                 const auto positions = decoder.accessor(positionAccessor, "VEC3", maximumVertices);
                 const bool indexedOutput = geometryMode == GlbGeometryMode::originalIndexed;
+                if (indexedOutput) {
+                    // Primitives may reuse accessors, so charge every repeated scan, including part validation.
+                    const size_t attributeRows = positions.count * (attributes.count("NORMAL") + attributes.count("TEXCOORD_0") + attributes.count("COLOR_0") + attributes.count("_PART"));
+                    if (attributeRows > remainingIndexedAttributes)
+                        limit("OBJ attribute decoding exceeds budget");
+                    remainingIndexedAttributes -= attributeRows;
+                }
                 if (attributes.count("_PART")) {
                     if (!partCount)
                         partCount = partTableSize();
@@ -454,10 +461,6 @@ namespace native {
                             entry->second.push_back(readPosition(index));
                     }
                     cachedPositions = &entry->second;
-                    const size_t attributeRows = positions.count * (attributes.count("NORMAL") + attributes.count("TEXCOORD_0") + attributes.count("COLOR_0"));
-                    if (attributeRows > remainingIndexedAttributes)
-                        limit("OBJ attribute decoding exceeds budget");
-                    remainingIndexedAttributes -= attributeRows;
                 } else {
                     if (positions.count > maximumVertices - base)
                         limit("total vertex count exceeds budget");

@@ -276,6 +276,44 @@ void sharedSourceIndicesSurvivePrimitiveBoundaries()
         "The two primitives must share the same edge indices");
 }
 
+void repeatedPartValidationIsCharged()
+{
+    constexpr size_t vertexCount = 250000;
+    const auto asset = [&](size_t primitiveCount) {
+        std::vector<uint8_t> binary;
+        for (float value : { 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 0.f })
+            appendFloat(binary, value);
+        binary.resize(vertexCount * 16);
+        binary.insert(binary.end(), { 0, 0, 1, 0, 2, 0, 0, 0 });
+        const auto rows = std::to_string(vertexCount);
+        const auto positionBytes = std::to_string(vertexCount * 12);
+        const auto partBytes = std::to_string(vertexCount * 4);
+        const auto attributeBytes = std::to_string(vertexCount * 16);
+        std::string primitives;
+        for (size_t i = 0; i < primitiveCount; ++i)
+            primitives += std::string(i ? "," : "") + R"({"attributes":{"POSITION":0,"_PART":1},"indices":2})";
+        const auto json = R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":)" + std::to_string(binary.size())
+            + R"(}],"bufferViews":[{"buffer":0,"byteLength":)" + positionBytes
+            + R"(},{"buffer":0,"byteOffset":)" + positionBytes + R"(,"byteLength":)" + partBytes
+            + R"(},{"buffer":0,"byteOffset":)" + attributeBytes
+            + R"(,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":)" + rows
+            + R"(,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5126,"count":)" + rows
+            + R"(,"type":"SCALAR"},{"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"}],"meshes":[{"extras":{"dust3dParts":[{"id":"a","name":"A"}]},"primitives":[)"
+            + primitives + "]}]}";
+        const auto glb = makeGlb(json, binary);
+        return readGlb(glb.data(), glb.size(), GlbGeometryMode::originalIndexed);
+    };
+    require(asset(8).model.faces.size() == 8, "Part validation within the budget must succeed");
+    std::string message;
+    try {
+        asset(9);
+    } catch (const std::exception& error) {
+        message = error.what();
+    }
+    require(message.find("attribute decoding exceeds budget") != std::string::npos,
+        "Repeated part validation must count against the attribute budget");
+}
+
 void unusedArchiveImagesRetainAnExportWarning()
 {
     const std::string partId = "{10000000-0000-4000-8000-000000000001}";
@@ -352,6 +390,7 @@ int main(int argc, char** argv)
         else if (scenario == "unused") {
             unusedImportedVerticesDoNotAffectDeformation();
             sharedSourceIndicesSurvivePrimitiveBoundaries();
+            repeatedPartValidationIsCharged();
             unusedArchiveImagesRetainAnExportWarning();
         } else if (scenario == "indexed" && argc == 3)
             indexedImportedGeometry(argv[2]);
