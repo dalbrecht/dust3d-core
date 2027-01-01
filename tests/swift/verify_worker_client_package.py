@@ -14,9 +14,11 @@ def main():
         raise ValueError('Missing package or shared build root')
     environment = dict(os.environ, CLANG_MODULE_CACHE_PATH=str(build / 'clang'),
                        SWIFT_MODULECACHE_PATH=str(build / 'clang'))
+    # The animation target is rooted at the repository. SwiftPM scans that whole tree for changes
+    # and skips only directories named .build, so its own scratch directory needs that name here.
     subprocess.run([
         'xcrun', 'swift', 'test', '--build-system', 'native', '--package-path', str(repository), '--disable-sandbox',
-        '--scratch-path', str(build / 'sdk-core'), '--cache-path', str(build / 'swiftpm'),
+        '--scratch-path', str(build / '.build'), '--cache-path', str(build / 'swiftpm'),
         '--config-path', str(build / 'config'), '--security-path', str(build / 'security'),
         '--filter', 'Worker(Client.*|XPC.*|Service.*|Preview.*)Tests', '-j', '2',
     ], env=environment, check=True)

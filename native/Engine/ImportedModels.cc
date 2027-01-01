@@ -71,7 +71,7 @@ namespace native {
             if (!decoded.count(identity)) {
                 GlbAsset asset;
                 try {
-                    asset = readGlb(binding->second->bytes, binding->second->size);
+                    asset = readGlb(binding->second->bytes, binding->second->size, m_geometryMode);
                 } catch (const DocumentError& cause) {
                     throw DocumentError(cause.status(), "Embedded model " + identity + ": " + cause.what());
                 }
@@ -85,7 +85,7 @@ namespace native {
             part.second["importedModelId"] = identity;
         }
         m_assets = std::move(decoded);
-        if (!m_assets.empty()) {
+        if (hasGeometry() && m_geometryMode == GlbGeometryMode::renderable) {
             if (!warning.empty())
                 warning += " ";
             warning += "Imported geometry preview: GLB materials, textures and transparency are not yet applied.";
