@@ -37,6 +37,7 @@ namespace native {
             budget.accountDynamicFields(model.vertices, model.vertexNormals, model.faces, model.triangleUvs, model.vertexColors, model.triangleCornerUvs);
             if (asset.image)
                 budget.accountDynamicFields(asset.image->mimeType, asset.image->bytes);
+            // Omissions are a few fixed phrases that load() moves into the warning, so they need no charge.
         }
     }
     void ImportedModels::load(Snapshot& snapshot, const std::vector<ModelAssetView>& assets, std::string& warning)
@@ -84,11 +85,23 @@ namespace native {
             }
             part.second["importedModelId"] = identity;
         }
+        std::set<std::string> omissions;
+        for (auto& entry : decoded) {
+            omissions.merge(entry.second.omissions);
+            entry.second.omissions.clear();
+        }
         m_assets = std::move(decoded);
         if (hasGeometry() && m_geometryMode == GlbGeometryMode::renderable) {
             if (!warning.empty())
                 warning += " ";
             warning += "Imported geometry preview: GLB materials, textures and transparency are not yet applied.";
+        }
+        if (!omissions.empty()) {
+            warning += warning.empty() ? "" : " ";
+            warning += "Left out of the imported models:";
+            for (const auto& omission : omissions)
+                warning += (omission == *omissions.begin() ? " " : ", ") + omission;
+            warning += ".";
         }
     }
     bool ImportedModels::hasVertexColors(const std::string& identity) const

@@ -230,14 +230,16 @@ namespace native {
             const auto visit = pending.back();
             pending.pop_back();
             const auto& node = nodes.at(visit.node);
-            if (node.count("skin") || node.count("weights"))
-                unsupported("skinned or morphed nodes are not supported yet");
             const auto transform = visit.parent * localTransform(node);
             if (node.count("mesh")) {
                 const size_t mesh = reference(node.at("mesh"), meshes.size(), "node references a missing mesh");
-                if (transform.isSingular())
+                // glTF ignores a skinned node's own transform, because its joints place the mesh.
+                const bool isSkinned = node.count("skin") > 0;
+                if (isSkinned)
+                    reference(node.at("skin"), document.count("skins") && document.at("skins").is_array() ? document.at("skins").size() : 0, "node references a missing skin");
+                if (!isSkinned && transform.isSingular())
                     unsupported("a node transform flattens its mesh");
-                result.push_back({ mesh, transform });
+                result.push_back({ mesh, isSkinned ? GlbTransform() : transform });
             }
             schedule(hierarchy.children[visit.node], transform);
         }

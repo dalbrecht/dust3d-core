@@ -7,6 +7,7 @@
 #include <iostream>
 #include <json/json.hpp>
 #include <limits>
+#include <set>
 #include <stdexcept>
 
 namespace {
@@ -75,6 +76,17 @@ void rejects(const std::vector<uint8_t>& bytes, Dust3DStatus status)
         return;
     }
     throw std::runtime_error("Invalid GLB accepted");
+}
+
+dust3d::native::GlbAsset requireOmissions(const std::vector<uint8_t>& bytes, const std::set<std::string>& expected)
+{
+    auto result = dust3d::native::readGlb(bytes.data(), bytes.size());
+    std::string found;
+    for (const auto& omission : result.omissions)
+        found += omission + "; ";
+    if (result.omissions != expected)
+        throw std::runtime_error("Unexpected omissions: " + found);
+    return result;
 }
 
 struct AttributedFixture {
@@ -198,12 +210,11 @@ void testRejectedDocumentMutations()
         { "/accessors/0/normalized", true, DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/accessors/0/componentType", 5120, DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/meshes", Json::array(), DUST3D_STATUS_UNSUPPORTED_ASSET },
-        { "/meshes/0/weights", Json::array(), DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/meshes/0/primitives", Json::array(), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/meshes/0/primitives/0/mode", 1, DUST3D_STATUS_UNSUPPORTED_ASSET },
-        { "/meshes/0/primitives/0/targets", Json::array(), DUST3D_STATUS_UNSUPPORTED_ASSET },
-        { "/meshes/0/primitives/0/attributes/JOINTS_0", 0, DUST3D_STATUS_UNSUPPORTED_ASSET },
-        { "/meshes/0/primitives/0/attributes/NORMAL", 0, DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/meshes/0/primitives/0/material", 0, DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "skin", 0 } } }), DUST3D_STATUS_INVALID_DOCUMENT },
+        { "/nodes", Json::array({ { { "mesh", 0 }, { "skin", "0" } } }), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/scene", 0, DUST3D_STATUS_INVALID_DOCUMENT },
         { "/meshes", nullptr, DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/meshes", Json::array({ Json::object(), Json::object() }), DUST3D_STATUS_UNSUPPORTED_ASSET },
@@ -213,8 +224,6 @@ void testRejectedDocumentMutations()
         { "/nodes", Json::array({ { { "mesh", -1 } } }), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/nodes", Json::array({ { { "mesh", "0" } } }), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/nodes", Json::array({ { { "name", "empty" } } }), DUST3D_STATUS_INVALID_DOCUMENT },
-        { "/nodes", Json::array({ { { "mesh", 0 }, { "skin", 0 } } }), DUST3D_STATUS_UNSUPPORTED_ASSET },
-        { "/nodes", Json::array({ { { "mesh", 0 }, { "weights", Json::array() } } }), DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/nodes", Json::array({ { { "mesh", 0 }, { "children", 1 } } }), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/nodes", Json::array({ { { "mesh", 0 }, { "children", Json::array({ 1 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
         { "/nodes", Json::array({ { { "mesh", 0 }, { "children", Json::array({ 0 }) } } }), DUST3D_STATUS_INVALID_DOCUMENT },
@@ -469,11 +478,11 @@ void testMaterialValidation()
     for (const char* key : { "normalTexture", "occlusionTexture", "emissiveTexture" }) {
         source.document = baseline;
         source.document["materials"][0][key] = Json::object();
-        rejects(source.bytes(), DUST3D_STATUS_UNSUPPORTED_ASSET);
+        requireOmissions(source.bytes(), { "extra texture maps" });
     }
     source.document = baseline;
     source.document["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] = Json::object();
-    rejects(source.bytes(), DUST3D_STATUS_UNSUPPORTED_ASSET);
+    requireOmissions(source.bytes(), { "extra texture maps" });
     for (const char* mode : { "OPAQUE", "BLEND" }) {
         source.document = baseline;
         source.document["materials"][0]["alphaMode"] = mode;
@@ -486,6 +495,105 @@ void testMaterialValidation()
     require(dust3d::native::readGlb(bytes.data(), bytes.size()).roughness == 1, "Default material changed");
 }
 
+void testExtraMaterialsKeepTheFirstOneDrawn()
+{
+    auto source = texturedFixture();
+    source.document["materials"].push_back({ { "pbrMetallicRoughness", { { "baseColorFactor", { 1, 0, 0, 1 } } } } });
+    auto& primitives = source.document["meshes"][0]["primitives"];
+    primitives.push_back(primitives[0]);
+    primitives[1]["material"] = 1;
+    primitives[1]["attributes"].erase("TEXCOORD_0");
+    const auto textured = requireOmissions(source.bytes(), { "extra materials" });
+    require(textured.image && textured.model.faces.size() == 2, "The first material or a primitive was lost");
+    require(textured.model.triangleCornerUvs[0]->at(1).x() == 1, "UVs moved between primitives");
+    for (const auto& corner : textured.model.triangleCornerUvs.at(1).value())
+        require(corner.x() == 0 && corner.y() == 0, "A primitive without UVs cannot be baked with the texture");
+    std::swap(primitives[0], primitives[1]);
+    const auto plain = requireOmissions(source.bytes(), { "extra materials" });
+    require(!plain.image && plain.baseColor == std::array<double, 4> { 1, 0, 0, 1 }, "Draw order did not select the material");
+    primitives[0].erase("material");
+    require(requireOmissions(source.bytes(), {}).image.has_value(), "A primitive without a material hid the real one");
+    primitives[1]["attributes"].erase("TEXCOORD_0");
+    rejects(source.bytes(), DUST3D_STATUS_INVALID_DOCUMENT);
+
+    source = texturedFixture();
+    source.document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] = 1;
+    require(!requireOmissions(source.bytes(), { "color texture with a second UV set or a texture transform" }).image, "A texture kept the wrong UV set");
+}
+
+void testRigsAndExtraAttributesAreNamed()
+{
+    using Json = nlohmann::json;
+    AttributedFixture source;
+    source.addFloats("NORMAL", "VEC3", { 0, 0, 1, 0, 0, 1, 0, 0, 1 });
+    source.addFloats("TANGENT", "VEC4", { 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1 });
+    requireOmissions(source.bytes(), {});
+    source.addFloats("TEXCOORD_1", "VEC2", { 0, 0, 1, 0, 0, 1 });
+    requireOmissions(source.bytes(), { "extra vertex data" });
+    auto& primitive = source.document["meshes"][0]["primitives"][0];
+    primitive["attributes"].erase("TEXCOORD_1");
+    primitive["attributes"]["JOINTS_0"] = 0;
+    primitive["attributes"]["WEIGHTS_0"] = 0;
+    primitive["targets"] = Json::array({ { { "POSITION", 0 } } });
+    source.document["meshes"][0]["weights"] = Json::array({ 0.5 });
+    source.document["skins"] = Json::array({ { { "joints", Json::array({ 1 }) } } });
+    source.document["animations"] = Json::array({ Json::object() });
+    source.document["nodes"] = Json::array({ { { "mesh", 0 }, { "skin", 0 }, { "translation", Json::array({ 5, 0, 0 }) }, { "scale", Json::array({ 0, 0, 0 }) } }, { { "name", "joint" } } });
+    const auto rigged = requireOmissions(source.bytes(), { "animation", "morph shapes", "skeleton" });
+    requireTriangle(rigged, 0, { dust3d::Vector3(0, 0, 0), dust3d::Vector3(1, 0, 0), dust3d::Vector3(0, 1, 0) }, dust3d::Vector3(0, 0, 1), "Skinned mesh");
+}
+
+void testZeroAreaTrianglesAndNormals()
+{
+    for (const bool hasNormals : { false, true }) {
+        AttributedFixture source;
+        if (hasNormals)
+            source.addFloats("NORMAL", "VEC3", { 0, 0, 0, 0, 0, 1, 0, 0, 1 });
+        const auto view = source.addView({ 0, 0, 1, 0, 1, 2, 2, 2, 2 });
+        const size_t accessor = source.document["accessors"].size();
+        source.document["accessors"].push_back({ { "bufferView", view }, { "componentType", 5121 }, { "count", 9 }, { "type", "SCALAR" } });
+        source.document["meshes"][0]["primitives"][0]["indices"] = accessor;
+        // Mirroring must not flip a filled-in normal.
+        source.document["nodes"] = nlohmann::json::array({ { { "mesh", 0 }, { "scale", nlohmann::json::array({ -1, 1, 1 }) } } });
+        const auto result = requireOmissions(source.bytes(), { "zero-area triangles" });
+        require(result.model.faces.size() == 1 && result.model.triangleCornerUvs.size() == 1, "Zero-area triangles were kept");
+        requireTriangle(result, 0, { dust3d::Vector3(0, 0, 0), dust3d::Vector3(0, 1, 0), dust3d::Vector3(-1, 0, 0) }, dust3d::Vector3(0, 0, 1), "Kept triangle");
+        source.document["accessors"][accessor]["count"] = 3;
+        rejects(source.bytes(), DUST3D_STATUS_INVALID_DOCUMENT);
+    }
+}
+
+void testRemovedTrianglesStillSpendBudgets()
+{
+    // Each primitive is mostly or wholly zero-area, so only the authored input can reach a limit.
+    AttributedFixture source;
+    source.addFloats("NORMAL", "VEC3", { 0, 0, 1, 0, 0, 1, 0, 0, 1 });
+    std::vector<uint8_t> indices(3 * 250001, 0);
+    indices[1] = 1;
+    indices[2] = 2;
+    const auto view = source.addView(indices);
+    source.document["accessors"].push_back({ { "bufferView", view }, { "componentType", 5121 }, { "count", indices.size() }, { "type", "SCALAR" } });
+    auto& primitives = source.document["meshes"][0]["primitives"];
+    primitives[0]["indices"] = 2;
+    requireOmissions(source.bytes(), { "zero-area triangles" });
+    primitives.push_back(primitives[0]);
+    rejects(source.bytes(), DUST3D_STATUS_LIMIT_EXCEEDED);
+
+    source = AttributedFixture {};
+    source.binary.resize(12 * 200001, 0);
+    source.document["bufferViews"][0]["byteLength"] = source.binary.size();
+    source.document["accessors"][0]["count"] = 200001;
+    const auto small = source.addView({ 0, 1, 2 });
+    source.document["accessors"].push_back({ { "bufferView", small }, { "componentType", 5121 }, { "count", 3 }, { "type", "SCALAR" } });
+    auto& shared = source.document["meshes"][0]["primitives"];
+    shared[0]["indices"] = 1;
+    while (shared.size() < 9)
+        shared.push_back(shared[0]);
+    require(requireOmissions(source.bytes(), {}).model.faces.size() == 9, "Primitives sharing one vertex buffer were refused");
+    shared.push_back(shared[0]);
+    rejects(source.bytes(), DUST3D_STATUS_LIMIT_EXCEEDED);
+}
+
 void testTextureAndAttributeBoundaries()
 {
     using Json = nlohmann::json;
@@ -495,7 +603,6 @@ void testTextureAndAttributeBoundaries()
         Dust3DStatus status;
     };
     const std::vector<Mutation> mutations {
-        { "/materials/0/pbrMetallicRoughness/baseColorTexture/texCoord", 1, DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/images/0/uri", "https://example.invalid/texture.png", DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/images/0/mimeType", "application/octet-stream", DUST3D_STATUS_UNSUPPORTED_ASSET },
         { "/samplers/0/magFilter", 0, DUST3D_STATUS_INVALID_DOCUMENT },
@@ -530,7 +637,7 @@ void testTextureAndAttributeBoundaries()
             && coincident.model.triangleCornerUvs[0] == coincident.model.triangleCornerUvs[1],
         "Coincident identical UV triangles must retain both parallel records");
     source.document["meshes"][0]["primitives"][1]["material"] = 1;
-    rejects(source.bytes(), DUST3D_STATUS_UNSUPPORTED_ASSET);
+    rejects(source.bytes(), DUST3D_STATUS_INVALID_DOCUMENT);
     source = texturedFixture();
     source.document["textures"][0].erase("sampler");
     auto bytes = source.bytes();
@@ -757,6 +864,10 @@ int main()
         testInstanceBudgets();
         testMaterialValidation();
         testMixedPrimitiveColors();
+        testExtraMaterialsKeepTheFirstOneDrawn();
+        testRigsAndExtraAttributesAreNamed();
+        testZeroAreaTrianglesAndNormals();
+        testRemovedTrianglesStillSpendBudgets();
         testTextureAndAttributeBoundaries();
         testIndexWidthsAndInvalidTopology();
         testFlatNormalsAndReservedIndices();

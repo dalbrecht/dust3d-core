@@ -272,7 +272,7 @@ namespace native {
                     || !String::valueOrEmpty(part.second, "emissive").empty();
             });
             if (hasArchivedImages || surfaceDetails || componentColors || partMaterials || (imports && imports->hasGeometry()))
-                warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted.";
+                warning = "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted." + (warning.empty() ? "" : " " + warning);
         }
         return snapshot;
     }
