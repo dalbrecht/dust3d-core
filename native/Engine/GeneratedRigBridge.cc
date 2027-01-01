@@ -161,6 +161,8 @@ PreparedGeneratedRigSource dust3d::native::prepareGeneratedRigSource(const uint8
             bakeOptions->legacy.maximum_bake_payload_bytes };
         size_t stagingBytes = 0;
         for (const auto bytes : bake->payloadLimits) {
+            if (importMode == GeneratedRigImportMode::sourceExport)
+                break;
             if (!bytes)
                 invalid("Grounded rig source baking requires explicit payload budgets.");
             charge(stagingBytes, bytes, 1, config.maximum_output_bytes);
@@ -176,7 +178,8 @@ PreparedGeneratedRigSource dust3d::native::prepareGeneratedRigSource(const uint8
             imports = &vertexColorImports;
         if (bake)
             bake->atlas = std::make_unique<SourceBakedData>(*bakeOptions, *imports, 1, true);
-        auto snapshot = readDocument(bytes, size, warning, nullptr, imports);
+        auto* observer = bake && importMode == GeneratedRigImportMode::sourceExport ? bake->atlas->imageEncodingObserver() : nullptr;
+        auto snapshot = readDocument(bytes, size, warning, observer, imports);
         checkCancellation(config.cancellation);
         if (bake) {
             bake->atlas->validateVisuals(*snapshot);

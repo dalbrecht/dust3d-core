@@ -31,9 +31,12 @@ GroundedClips prepareGroundedClips(const GeneratedRigInput&, const RigStructure&
 std::vector<FishIdleFbxClipInput> readSelectedClips(const uint8_t* archive, size_t archiveSize,
     const std::vector<std::string_view>& requested, const std::atomic_bool* cancellation, std::string& rigType);
 
+struct GeneratedRigDrawBakeInput;
 struct FishIdleFbxBakeInput {
     const Snapshot& authored;
     Dust3DBakeOptions options;
+    /// Source bake prepared with the rig, for documents with imported models. Replaces the procedural bake.
+    GeneratedRigDrawBakeInput* sources = nullptr;
 };
 
 /// Source-only route for authored FishIdle clips. The final grounded original
