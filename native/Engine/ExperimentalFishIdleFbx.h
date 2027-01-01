@@ -28,6 +28,12 @@ Dust3DExperimentalFishIdleFbx* dust3d_experimental_fish_idle_fbx_create_baked(
     const uint8_t* archive, size_t archive_size, const Dust3DGeneratedRigBoneInput* bones, size_t bone_count,
     const Dust3DExperimentalFishIdleFbxClipID* ids, size_t clip_count, const Dust3DGeneratedRigOptions*,
     const Dust3DBakeOptions*, size_t maximum_fbx_bytes, Dust3DError*);
+/* Textured variant that also accepts imported models, as in
+   dust3d_fbx_export_load_source_textured. Zero bake budgets select the defaults. */
+Dust3DExperimentalFishIdleFbx* dust3d_experimental_fish_idle_fbx_create_with_models(
+    const uint8_t* archive, size_t archive_size, const Dust3DGeneratedRigBoneInput* bones, size_t bone_count,
+    const Dust3DExperimentalFishIdleFbxClipID* ids, size_t clip_count, const Dust3DGeneratedRigOptions*,
+    const Dust3DSourceBakeOptions*, size_t maximum_fbx_bytes, Dust3DError*);
 /* Borrow bytes until destruction; null owner returns null/zero. */
 const uint8_t* dust3d_experimental_fish_idle_fbx_bytes(const Dust3DExperimentalFishIdleFbx*);
 size_t dust3d_experimental_fish_idle_fbx_size(const Dust3DExperimentalFishIdleFbx*);

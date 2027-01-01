@@ -188,6 +188,13 @@ if(BUILD_TESTING AND DUST3D_BUILD_EXPERIMENTAL_ANIMATION_TESTS)
     endif()
     add_test(NAME experimental_animation_runtime_contracts COMMAND dust3d_experimental_animation_tests)
     set_tests_properties(experimental_animation_runtime_contracts PROPERTIES TIMEOUT 60)
+    add_executable(dust3d_source_rigged_export_tests
+        "${PROJECT_SOURCE_DIR}/tests/core/source_rigged_export_tests.cc" "${fixture}")
+    target_include_directories(dust3d_source_rigged_export_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/third_party")
+    target_link_libraries(dust3d_source_rigged_export_tests PRIVATE dust3d_experimental_animation)
+    add_test(NAME source_rigged_export_contracts
+        COMMAND dust3d_source_rigged_export_tests "${PROJECT_SOURCE_DIR}/tests/core/fixtures")
+    set_tests_properties(source_rigged_export_contracts PROPERTIES TIMEOUT 60)
     add_executable(dust3d_directional_walk_parameter_tests
         "${PROJECT_SOURCE_DIR}/tests/core/directional_walk_parameter_tests.cc")
     target_link_libraries(dust3d_directional_walk_parameter_tests PRIVATE dust3d_experimental_animation)

@@ -5,9 +5,11 @@
 #include "FbxBakedMaterial.h"
 #include "FbxGeometrySelection.h"
 #include "FishIdleEvaluation.h"
+#include "GeneratedRigDrawOwner.h"
 #include "GenerationPipeline.h"
 #include <algorithm>
 #include <dust3d/base/retained_payload_budget.h>
+#include <optional>
 
 namespace dust3d::native {
 namespace {
@@ -45,26 +47,34 @@ namespace {
         const FishIdleFbxBakeInput& input, size_t& remainingBytes)
     {
         auto available = remainingBytes;
-        // Reserve both concurrent preparation budgets before entering the bake.
-        charge(available, input.options.maximum_uv_payload_bytes);
-        charge(available, input.options.maximum_bake_payload_bytes);
+        std::optional<BakedMeshData> bake;
+        std::optional<UvMetadata> uv;
+        GenerationOutputs outputs;
+        if (input.sources) {
+            // The source bake enforces its own quotas and was validated with the rig input.
+            outputs.surfaces = input.sources->surfaces.get();
+            outputs.sourceBaked = input.sources->atlas.get();
+        } else {
+            // Reserve both concurrent preparation budgets before entering the bake.
+            charge(available, input.options.maximum_uv_payload_bytes);
+            charge(available, input.options.maximum_bake_payload_bytes);
+            bake.emplace(input.options);
+            bake->validateVisuals(input.authored);
+            uv.emplace(input.authored, bake->uvBudget());
+            outputs.purpose = GenerationPurpose::originalExport;
+            outputs.uvs = &*uv;
+            outputs.baked = &*bake;
+            outputs.images = &bake->images();
+            outputs.textureSize = bake->textureSize();
+        }
         if (!available)
             throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Animated FBX has no atlas geometry budget.");
-        BakedMeshData bake(input.options);
-        bake.validateVisuals(input.authored);
-        UvMetadata uv(input.authored, bake.uvBudget());
         Dust3DMesh receipt;
         PreparedFishIdleMaterial prepared;
-        GenerationOutputs outputs;
-        outputs.purpose = GenerationPurpose::originalExport;
-        outputs.uvs = &uv;
-        outputs.baked = &bake;
-        outputs.images = &bake.images();
-        outputs.textureSize = bake.textureSize();
         outputs.fbxGeometry = &prepared.geometry;
         outputs.maximumFbxGeometryBytes = available;
         outputs.useFbxAtlasUvs = true;
-        outputs.cancellation = bake.cancellation();
+        outputs.cancellation = input.options.cancellation;
         {
             std::lock_guard<std::mutex> lock(engineMutex());
             prepareGeneratedObject(grounded, &generated, receipt, outputs);
@@ -82,8 +92,9 @@ namespace {
         if (available < 57)
             throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Animated FBX has no material PNG budget.");
         FbxBakedImageViews images {};
-        for (size_t channel = 0; channel < bake.maps.size(); ++channel)
-            images[channel] = bake.maps[channel] ? &*bake.maps[channel] : nullptr;
+        const auto& maps = bake ? bake->maps : input.sources->atlas->maps;
+        for (size_t channel = 0; channel < maps.size(); ++channel)
+            images[channel] = maps[channel] ? &*maps[channel] : nullptr;
         prepared.material = makeFbxBakedMaterial(images, std::min(available, size_t { 64 * 1024 * 1024 }));
 
         RetainedPayloadBudget retained(remainingBytes);
@@ -219,7 +230,7 @@ OwnedFbxDocument encodeGroundedFishIdleFbx(const GeneratedRigInput& input, const
         || (limits.maximumPayloadBytes && limits.maximumPayloadBytes <= sizeof(OwnedFbxDocument))
         || !limits.maximumNodes || limits.maximumNodes > 65536)
         throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "Animated FishIdle FBX exceeds its clip or writer quota.");
-    if (bake && (material || !bake->options.maximum_uv_payload_bytes || !bake->options.maximum_bake_payload_bytes || (bake->options.cancellation ? &bake->options.cancellation->cancelled : nullptr) != options.cancellation))
+    if (bake && (material || (!bake->sources && (!bake->options.maximum_uv_payload_bytes || !bake->options.maximum_bake_payload_bytes)) || (bake->options.cancellation ? &bake->options.cancellation->cancelled : nullptr) != options.cancellation))
         throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animated FBX requires explicit bake budgets and a matching cancellation token.");
     auto prepared = prepareGroundedClips(input, templateRig, requests, options);
     const auto& final = prepared.final;

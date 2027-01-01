@@ -38,7 +38,10 @@ struct PreparedGeneratedRigSource {
     std::unique_ptr<GeneratedRigDrawBakeInput> bake;
 };
 enum class GeneratedRigImportMode { proceduralOnly,
-    allowImportedGeometry };
+    allowImportedGeometry,
+    /// Bake options serve a file writer, which has its own output quota. Zero budgets select the bake
+    /// defaults instead of being reserved from the rig's output quota.
+    sourceExport };
 PreparedGeneratedRigSource prepareGeneratedRigSource(const uint8_t*, size_t, const char*, size_t,
     const Dust3DGeneratedRigBoneInput*, size_t, const Dust3DGeneratedRigOptions&,
     const Dust3DSourceBakeOptions* bakeOptions = nullptr,

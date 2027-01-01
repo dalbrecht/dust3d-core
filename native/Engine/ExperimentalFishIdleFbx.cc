@@ -17,7 +17,7 @@ struct Dust3DExperimentalFishIdleFbx {
 static Dust3DExperimentalFishIdleFbx* createFishIdleFbx(
     const uint8_t* archive, size_t archiveSize, const Dust3DGeneratedRigBoneInput* bones, size_t boneCount,
     const Dust3DExperimentalFishIdleFbxClipID* ids, size_t clipCount, const Dust3DGeneratedRigOptions* options,
-    const Dust3DBakeOptions* bakeOptions, size_t maximumFbxBytes, Dust3DError* error)
+    const Dust3DBakeOptions* bakeOptions, const Dust3DSourceBakeOptions* sourceOptions, size_t maximumFbxBytes, Dust3DError* error)
 {
     setError(error, DUST3D_STATUS_OK, "");
     try {
@@ -30,6 +30,8 @@ static Dust3DExperimentalFishIdleFbx* createFishIdleFbx(
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Unsupported FishIdle FBX rig options.");
         if (bakeOptions && (bakeOptions->struct_size != sizeof(*bakeOptions) || bakeOptions->cancellation != config.cancellation || !bakeOptions->maximum_uv_payload_bytes || !bakeOptions->maximum_bake_payload_bytes))
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animated FBX bake options require explicit budgets and a shared token.");
+        if (sourceOptions && sourceOptions->legacy.cancellation && sourceOptions->legacy.cancellation != config.cancellation)
+            throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animated FBX bake and rig cancellation tokens must agree.");
         checkCancellation(config.cancellation);
         std::vector<std::string_view> requested;
         requested.reserve(clipCount);
@@ -44,12 +46,18 @@ static Dust3DExperimentalFishIdleFbx* createFishIdleFbx(
         checkCancellation(config.cancellation);
         std::unique_ptr<Snapshot> authored;
         std::optional<FishIdleFbxBakeInput> bake;
-        if (bakeOptions) {
+        auto sourceSettings = sourceOptions ? *sourceOptions : Dust3DSourceBakeOptions {};
+        sourceSettings.legacy.cancellation = config.cancellation;
+        if (bakeOptions || sourceOptions) {
             std::string warning;
             authored = readDocumentMetadata(archive, archiveSize, warning);
-            bake.emplace(FishIdleFbxBakeInput { *authored, *bakeOptions });
+            bake.emplace(FishIdleFbxBakeInput { *authored, sourceOptions ? sourceSettings.legacy : *bakeOptions });
         }
-        auto source = prepareGeneratedRigSource(archive, archiveSize, rigType.data(), rigType.size(), bones, boneCount, config);
+        auto source = sourceOptions ? prepareGeneratedRigSource(archive, archiveSize, rigType.data(), rigType.size(), bones, boneCount, config,
+                                          &sourceSettings, GeneratedRigImportMode::sourceExport)
+                                    : prepareGeneratedRigSource(archive, archiveSize, rigType.data(), rigType.size(), bones, boneCount, config);
+        if (sourceOptions)
+            bake->sources = source.bake.get();
         auto document = encodeGroundedFishIdleFbx(*source.input, source.rig, clips, nullptr,
             source.options, { maximumFbxBytes, 65536 }, bake ? &*bake : nullptr);
         checkCancellation(config.cancellation);
@@ -90,7 +98,7 @@ Dust3DExperimentalFishIdleFbx* dust3d_experimental_fish_idle_fbx_create(
     const Dust3DExperimentalFishIdleFbxClipID* ids, size_t clipCount, const Dust3DGeneratedRigOptions* options,
     size_t maximumFbxBytes, Dust3DError* error)
 {
-    return createFishIdleFbx(archive, archiveSize, bones, boneCount, ids, clipCount, options, nullptr, maximumFbxBytes, error);
+    return createFishIdleFbx(archive, archiveSize, bones, boneCount, ids, clipCount, options, nullptr, nullptr, maximumFbxBytes, error);
 }
 
 Dust3DExperimentalFishIdleFbx* dust3d_experimental_fish_idle_fbx_create_baked(
@@ -102,7 +110,19 @@ Dust3DExperimentalFishIdleFbx* dust3d_experimental_fish_idle_fbx_create_baked(
         setError(error, DUST3D_STATUS_INVALID_DOCUMENT, "Textured FishIdle FBX requires bake options.");
         return nullptr;
     }
-    return createFishIdleFbx(archive, archiveSize, bones, boneCount, ids, clipCount, options, bake, maximumFbxBytes, error);
+    return createFishIdleFbx(archive, archiveSize, bones, boneCount, ids, clipCount, options, bake, nullptr, maximumFbxBytes, error);
+}
+
+Dust3DExperimentalFishIdleFbx* dust3d_experimental_fish_idle_fbx_create_with_models(
+    const uint8_t* archive, size_t archiveSize, const Dust3DGeneratedRigBoneInput* bones, size_t boneCount,
+    const Dust3DExperimentalFishIdleFbxClipID* ids, size_t clipCount, const Dust3DGeneratedRigOptions* options,
+    const Dust3DSourceBakeOptions* bake, size_t maximumFbxBytes, Dust3DError* error)
+{
+    if (!bake) {
+        setError(error, DUST3D_STATUS_INVALID_DOCUMENT, "Animated FBX with imported models requires bake options.");
+        return nullptr;
+    }
+    return createFishIdleFbx(archive, archiveSize, bones, boneCount, ids, clipCount, options, nullptr, bake, maximumFbxBytes, error);
 }
 
 const uint8_t* dust3d_experimental_fish_idle_fbx_bytes(const Dust3DExperimentalFishIdleFbx* owner)

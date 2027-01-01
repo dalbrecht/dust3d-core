@@ -7,6 +7,7 @@
 #include "GlbRig.h"
 #include "GroundedFishIdleFbx.h"
 #include <dust3d/base/string.h>
+#include <optional>
 
 using namespace dust3d;
 using namespace dust3d::native;
@@ -15,10 +16,12 @@ struct Dust3DExperimentalAnimatedGlb {
     std::vector<uint8_t> document;
 };
 
-Dust3DExperimentalAnimatedGlb* dust3d_experimental_animated_glb_create(
+/// Exactly one of bakeOptions and sourceOptions is used. Source options also bake imported models.
+static Dust3DExperimentalAnimatedGlb* createAnimatedGlb(
     const uint8_t* archive, size_t archiveSize, const Dust3DGeneratedRigBoneInput* bones, size_t boneCount,
     const Dust3DExperimentalFishIdleFbxClipID* ids, size_t clipCount, const Dust3DGeneratedRigOptions* options,
     const Dust3DBakeOptions* bakeOptions, const size_t* premultipliedIndices, size_t premultipliedCount,
+    const Dust3DSourceBakeOptions* sourceOptions,
     size_t maximumPngBytes, size_t maximumGlbBytes, Dust3DError* error)
 {
     setError(error, DUST3D_STATUS_OK, "");
@@ -33,14 +36,20 @@ Dust3DExperimentalAnimatedGlb* dust3d_experimental_animated_glb_create(
         const auto config = options ? *options : dust3d_generated_rig_default_options();
         if (config.version != 1 || config.struct_size != sizeof(config))
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Unsupported animated GLB rig options.");
-        if (!bakeOptions)
+        if (!bakeOptions && !sourceOptions)
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animated GLB requires bake options.");
-        if (bakeOptions->cancellation && bakeOptions->cancellation != config.cancellation)
+        const auto* token = sourceOptions ? sourceOptions->legacy.cancellation : bakeOptions->cancellation;
+        if (token && token != config.cancellation)
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animated GLB bake and rig cancellation tokens must agree.");
         checkCancellation(config.cancellation);
-        auto bakeSettings = *bakeOptions;
-        bakeSettings.cancellation = config.cancellation;
-        BakedMeshData bake(bakeSettings, premultipliedIndices, premultipliedCount);
+        std::optional<BakedMeshData> bake;
+        auto sourceSettings = sourceOptions ? *sourceOptions : Dust3DSourceBakeOptions {};
+        sourceSettings.legacy.cancellation = config.cancellation;
+        if (!sourceOptions) {
+            auto bakeSettings = *bakeOptions;
+            bakeSettings.cancellation = config.cancellation;
+            bake.emplace(bakeSettings, premultipliedIndices, premultipliedCount);
+        }
 
         std::vector<std::string_view> requested;
         requested.reserve(clipCount);
@@ -50,7 +59,7 @@ Dust3DExperimentalAnimatedGlb* dust3d_experimental_animated_glb_create(
             requested.emplace_back(ids[index].id, ids[index].length);
         }
         std::string warning;
-        const auto authored = readDocumentMetadata(archive, archiveSize, warning, &bake);
+        const auto authored = readDocumentMetadata(archive, archiveSize, warning, bake ? &*bake : nullptr);
         auto rigType = String::valueOrEmpty(authored->canvas, "rigType");
         if (rigType.empty() || rigType == "None")
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Animated GLB requires an authored rig.");
@@ -58,23 +67,32 @@ Dust3DExperimentalAnimatedGlb* dust3d_experimental_animated_glb_create(
         if (!requested.empty())
             clips = readSelectedClips(archive, archiveSize, requested,
                 config.cancellation ? &config.cancellation->cancelled : nullptr, rigType);
-        bake.validateVisuals(*authored);
+        if (bake)
+            bake->validateVisuals(*authored);
 
-        auto source = prepareGeneratedRigSource(archive, archiveSize, rigType.data(), rigType.size(), bones, boneCount, config);
+        auto source = bake ? prepareGeneratedRigSource(archive, archiveSize, rigType.data(), rigType.size(), bones, boneCount, config)
+                           : prepareGeneratedRigSource(archive, archiveSize, rigType.data(), rigType.size(), bones, boneCount, config,
+                                 &sourceSettings, GeneratedRigImportMode::sourceExport);
         const auto grounded = prepareGroundedClips(*source.input, source.rig, clips, source.options);
         const GlbRig rig { grounded.rig, grounded.final.restTransforms, grounded.clips };
-        UvMetadata uvs(*authored, bake.uvBudget());
+        std::optional<UvMetadata> uvs;
         auto owner = std::make_unique<Dust3DExperimentalAnimatedGlb>();
         GenerationOutputs outputs;
-        outputs.purpose = GenerationPurpose::originalExport;
         outputs.glbDocument = &owner->document;
         outputs.maximumGlbBytes = glbLimit;
         outputs.maximumGlbPngBytes = pngLimit;
         outputs.glbRig = &rig;
-        outputs.uvs = &uvs;
-        outputs.baked = &bake;
-        outputs.images = &bake.images();
-        outputs.textureSize = bake.textureSize();
+        if (bake) {
+            uvs.emplace(*authored, bake->uvBudget());
+            outputs.purpose = GenerationPurpose::originalExport;
+            outputs.uvs = &*uvs;
+            outputs.baked = &*bake;
+            outputs.images = &bake->images();
+            outputs.textureSize = bake->textureSize();
+        } else {
+            outputs.surfaces = source.bake->surfaces.get();
+            outputs.sourceBaked = source.bake->atlas.get();
+        }
         outputs.cancellation = config.cancellation;
         Dust3DMesh receipt;
         {
@@ -114,6 +132,25 @@ Dust3DExperimentalAnimatedGlb* dust3d_experimental_animated_glb_create(
         setError(error, DUST3D_STATUS_GENERATION_FAILED, "Unknown animated GLB failure.");
     }
     return nullptr;
+}
+
+Dust3DExperimentalAnimatedGlb* dust3d_experimental_animated_glb_create(
+    const uint8_t* archive, size_t archiveSize, const Dust3DGeneratedRigBoneInput* bones, size_t boneCount,
+    const Dust3DExperimentalFishIdleFbxClipID* ids, size_t clipCount, const Dust3DGeneratedRigOptions* options,
+    const Dust3DBakeOptions* bake, const size_t* premultipliedIndices, size_t premultipliedCount,
+    size_t maximumPngBytes, size_t maximumGlbBytes, Dust3DError* error)
+{
+    return createAnimatedGlb(archive, archiveSize, bones, boneCount, ids, clipCount, options, bake, premultipliedIndices,
+        premultipliedCount, nullptr, maximumPngBytes, maximumGlbBytes, error);
+}
+
+Dust3DExperimentalAnimatedGlb* dust3d_experimental_animated_glb_create_with_models(
+    const uint8_t* archive, size_t archiveSize, const Dust3DGeneratedRigBoneInput* bones, size_t boneCount,
+    const Dust3DExperimentalFishIdleFbxClipID* ids, size_t clipCount, const Dust3DGeneratedRigOptions* options,
+    const Dust3DSourceBakeOptions* bake, size_t maximumPngBytes, size_t maximumGlbBytes, Dust3DError* error)
+{
+    return createAnimatedGlb(archive, archiveSize, bones, boneCount, ids, clipCount, options, nullptr, nullptr, 0, bake,
+        maximumPngBytes, maximumGlbBytes, error);
 }
 
 const uint8_t* dust3d_experimental_animated_glb_bytes(const Dust3DExperimentalAnimatedGlb* owner)
