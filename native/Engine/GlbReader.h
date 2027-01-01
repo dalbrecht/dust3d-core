@@ -38,14 +38,15 @@ namespace native {
         std::optional<GlbSampler> sampler;
         std::optional<GlbEncodedImage> image;
     };
-    /// Decode a bounded, single-mesh GLB into independent owners. No file/network I/O.
+    /// Decode the selected scene of a bounded GLB into independent owners. No file/network I/O.
+    /// Node transforms and mesh instances are applied to the returned geometry.
     /// @param bytes Borrowed GLB storage, valid for the duration of this call.
     /// @param size Number of readable bytes, limited to 64 MiB.
     /// @return Owned mesh/material data; encoded image pixels are not decoded or validated.
     /// @throws DocumentError for malformed, unsupported or over-budget input.
     // Throws DocumentError for malformed, unsupported or over-budget input; allocation
     // failures propagate to the existing exception-containing C boundary on adoption.
-    // Scene transforms, skinning, morph targets and multiple materials are explicit
+    // Skinning, morph targets and multiple materials are explicit
     // unsupported representations, never silently flattened or omitted.
     GlbAsset readGlb(const uint8_t* bytes, size_t size, GlbGeometryMode geometryMode = GlbGeometryMode::renderable);
 }

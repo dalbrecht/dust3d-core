@@ -362,6 +362,52 @@ void testImportedDirectionalNodeScales()
         "Imported node thickness modifiers were ignored");
     requireSurfaceNormals(scaled.get());
 }
+std::vector<uint8_t> withNodes(const std::vector<uint8_t>& glb, const std::string& nodes)
+{
+    const size_t jsonSize = glb[12] | size_t(glb[13]) << 8;
+    std::string json(glb.begin() + 20, glb.begin() + 20 + jsonSize);
+    json.insert(1, "\"nodes\":" + nodes + ",");
+    while (json.size() % 4)
+        json += ' ';
+    const std::vector<uint8_t> binaryChunk(glb.begin() + 20 + jsonSize, glb.end());
+    std::vector<uint8_t> result(glb.begin(), glb.begin() + 8);
+    appendWord(result, static_cast<uint32_t>(20 + json.size() + binaryChunk.size()));
+    appendWord(result, static_cast<uint32_t>(json.size()));
+    appendWord(result, 0x4e4f534a);
+    result.insert(result.end(), json.begin(), json.end());
+    result.insert(result.end(), binaryChunk.begin(), binaryChunk.end());
+    return result;
+}
+void testSceneTransformsMatchPretransformedArchives()
+{
+    // The parent turns a quarter about Z and the child mirrors X: (x, y, z) becomes (-y, -x, z).
+    const std::string nodes = R"([{"children":[1],"rotation":[0,0,0.70710678118654752,0.70710678118654752]},{"mesh":0,"scale":[-1,1,1]}])";
+    auto pretransformed = tetrahedron();
+    const size_t positionStart = pretransformed.size() - 72;
+    for (size_t vertex = 0; vertex < 4; ++vertex) {
+        std::array<float, 3> point;
+        std::memcpy(point.data(), pretransformed.data() + positionStart + vertex * 12, 12);
+        point = { -point[1], -point[0], point[2] };
+        std::memcpy(pretransformed.data() + positionStart + vertex * 12, point.data(), 12);
+    }
+    for (size_t triangle = 0; triangle < 4; ++triangle) {
+        // Mirroring reverses winding. Every index fits in its low byte.
+        auto* indices = pretransformed.data() + positionStart + 48 + triangle * 6;
+        std::swap(indices[2], indices[4]);
+    }
+    const auto package = [](const std::vector<uint8_t>& glb) {
+        return archiveWithAssets(modelXml("1"), { { "models/" + modelIdentity + ".glb", glb } });
+    };
+    const auto original = load(package(tetrahedron()));
+    const auto transformed = load(package(withNodes(tetrahedron(), nodes)));
+    const auto expected = load(package(pretransformed));
+    require(positions(transformed.get()) == positions(expected.get()), "Archive geometry ignored its scene transforms");
+    require(positions(transformed.get()) != positions(original.get()), "Transform fixture does not change the geometry");
+    requireSurfaceNormals(transformed.get());
+    const auto instances = load(package(withNodes(tetrahedron(), R"([{"mesh":0},{"mesh":0,"translation":[3,0,0]}])")));
+    require(dust3d_mesh_vertex_count(instances.get()) == dust3d_mesh_vertex_count(original.get()) * 2, "A mesh instance was lost");
+    requiresFailure(package(withNodes(tetrahedron(), R"([{"mesh":0,"scale":[1,0,1]}])")), DUST3D_STATUS_UNSUPPORTED_ASSET, "flattens its mesh");
+}
 void testZeroWidthGeometry()
 {
     auto mesh = load(archive("0"));
@@ -1160,6 +1206,7 @@ int main()
         testTransformedImportedNormals();
         testImportedDeformationQuantizationOverflow();
         testImportedDirectionalNodeScales();
+        testSceneTransformsMatchPretransformedArchives();
         testZeroWidthGeometry();
         testRequiredAssetsAndAliases();
         testOwnedOutputsAndMaterialDiagnostics();
