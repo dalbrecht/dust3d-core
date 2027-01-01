@@ -5,6 +5,7 @@
 #include "Cancellation.h"
 #include "GlbContainer.h"
 #include "GlbPartMetadata.h"
+#include "GlbTextures.h"
 #include <cmath>
 #include <cstring>
 #include <ostream>
@@ -51,8 +52,10 @@ private:
 };
 
 /// Encode original static triangles, retaining available corner attributes.
+/// Textures replace vertex colors and procedural UVs. Textured output also keeps triangles
+/// that collapse at float precision, because a dense model can contain such slivers.
 inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maximumBytes,
-    const Dust3DCancellationToken* cancellation, const Snapshot* snapshot = nullptr)
+    const Dust3DCancellationToken* cancellation, const Snapshot* snapshot = nullptr, const GlbTextures* textures = nullptr)
 {
     checkCancellation(cancellation);
     if (!object.vertexBone1.empty() || !object.vertexBone2.empty()
@@ -62,20 +65,22 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     const auto* normals = object.triangleVertexNormals();
     if (normals && normals->size() != object.triangles.size())
         throw std::invalid_argument("GLB normals must align with triangles");
-    const auto* uvs = object.triangleVertexUvs();
+    const auto* uvs = textures ? nullptr : object.triangleVertexUvs();
+    if (textures && (!textures->triangleUvs || textures->triangleUvs->size() != object.triangles.size() || textures->color.empty()))
+        throw std::invalid_argument("GLB textures must align with triangles");
     if (uvs && uvs->size() != object.triangles.size())
         throw std::invalid_argument("GLB UVs must align with triangles");
     const auto& proceduralUvs = object.triangleProceduralUvs;
     const bool hasProceduralUvs = proceduralUvs.size() == object.triangles.size()
         && std::any_of(proceduralUvs.begin(), proceduralUvs.end(), [](const auto& record) { return record.has_value(); });
-    const bool hasUvs = uvs || hasProceduralUvs;
+    const bool hasUvs = textures || uvs || hasProceduralUvs;
     const bool vertexColors = !object.vertexColors.empty();
     const bool cornerColors = !object.triangleVertexColors.empty();
     if ((vertexColors && object.vertexColors.size() != object.vertices.size())
         || (cornerColors && object.triangleVertexColors.size() != object.triangles.size()))
         throw std::invalid_argument("GLB colors must align with geometry");
     const bool hasColors = vertexColors || cornerColors;
-    const size_t stride = 36 + (hasParts ? 12 : 0) + (normals ? 36 : 0) + (hasUvs ? 24 : 0) + (hasColors ? 48 : 0);
+    const size_t stride = 36 + (hasParts ? 12 : 0) + (normals ? 36 : 0) + (hasUvs ? 24 : 0) + (hasColors && !textures ? 48 : 0);
     if (object.triangles.empty() || object.triangles.size() > std::min<size_t>(maximumBytes, UINT32_MAX) / stride)
         throw std::length_error("GLB geometry exceeds its bounds");
 
@@ -115,7 +120,7 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
             converted[corner] = Vector3(values[0], values[1], values[2]);
         }
         const auto normal = Vector3::crossProduct(converted[1] - converted[0], converted[2] - converted[0]);
-        if (normal.length() < 1e-12)
+        if (!textures && normal.length() < 1e-12)
             throw std::invalid_argument("GLB triangle collapses at float precision");
     }
 
@@ -150,12 +155,18 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     }
     if (normals) {
         const auto offset = binary.size();
-        for (const auto& triangle : *normals) {
+        for (size_t face = 0; face < normals->size(); ++face) {
+            const auto& triangle = (*normals)[face];
             checkBatch();
             if (triangle.size() != 3)
                 throw std::invalid_argument("GLB normals must align with corners");
-            for (const auto& normal : triangle) {
-                const auto length = normal.length();
+            for (auto normal : triangle) {
+                auto length = normal.length();
+                if (textures && length <= 0) {
+                    // A collapsed face has no direction of its own. Match the preview's up normal.
+                    normal = Vector3(0, 1, 0);
+                    length = 1;
+                }
                 if (!std::isfinite(length) || length <= 0)
                     throw std::invalid_argument("Invalid GLB normal");
                 for (size_t axis = 0; axis < 3; ++axis)
@@ -173,7 +184,13 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
             for (size_t corner = 0; corner < 3; ++corner) {
                 // A glTF primitive needs UVs at every corner. Static geometry uses
                 // the origin for unmapped corners while retaining authored values.
-                const auto uv = uvs ? uvs->at(face)[corner] : (proceduralUvs[face] ? proceduralUvs[face]->uv[corner] : Vector2(0, 0));
+                Vector2 uv(0, 0);
+                if (textures)
+                    uv = (*textures->triangleUvs)[face][corner];
+                else if (uvs)
+                    uv = uvs->at(face)[corner];
+                else if (proceduralUvs[face])
+                    uv = proceduralUvs[face]->uv[corner];
                 for (size_t axis = 0; axis < 2; ++axis) {
                     if (!std::isfinite(uv[axis]) || std::abs(uv[axis]) > std::numeric_limits<float>::max())
                         throw std::invalid_argument("Invalid GLB UV");
@@ -201,24 +218,65 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
                     if (!std::isfinite(channel) || channel < 0 || channel > 1)
                         throw std::invalid_argument("Invalid GLB color");
                 }
+                // The baked color map already holds these colors. Keep only their transparency.
+                if (textures)
+                    continue;
                 appendFloat(static_cast<float>(linear(color.red())));
                 appendFloat(static_cast<float>(linear(color.green())));
                 appendFloat(static_cast<float>(linear(color.blue())));
                 appendFloat(static_cast<float>(color.alpha()));
             }
         }
-        addAttribute("COLOR_0", "VEC4", offset);
+        if (!textures)
+            addAttribute("COLOR_0", "VEC4", offset);
     }
     const Json primitive { { "attributes", attributes }, { "material", 0 } };
     mesh["primitives"] = Json::array({ primitive });
     Json material = { { "pbrMetallicRoughness", { { "metallicFactor", 0 }, { "roughnessFactor", 1 } } } };
     if (hasTransparency)
         material["alphaMode"] = "BLEND";
-    const Json document { { "asset", { { "version", "2.0" } } }, { "scene", 0 },
+    Json images = Json::array();
+    Json textureTable = Json::array();
+    if (textures) {
+        const auto addTexture = [&](const std::vector<uint8_t>& png) {
+            checkCancellation(cancellation);
+            const auto offset = static_cast<size_t>(glbPaddedSize(binary.size()));
+            const auto limit = std::min<size_t>(maximumBytes, UINT32_MAX);
+            if (offset > limit || png.size() > limit - offset)
+                throw std::length_error("GLB textures exceed the output quota");
+            binary.resize(offset, 0);
+            binary.insert(binary.end(), png.begin(), png.end());
+            images.push_back({ { "bufferView", views.size() }, { "mimeType", "image/png" } });
+            views.push_back({ { "buffer", 0 }, { "byteOffset", offset }, { "byteLength", png.size() } });
+            const auto index = textureTable.size();
+            textureTable.push_back({ { "sampler", 0 }, { "source", index } });
+            return Json { { "index", index } };
+        };
+        auto& surface = material["pbrMetallicRoughness"];
+        surface["baseColorTexture"] = addTexture(textures->color);
+        if (!textures->normal.empty())
+            material["normalTexture"] = addTexture(textures->normal);
+        if (!textures->metallicRoughness.empty()) {
+            surface["metallicRoughnessTexture"] = addTexture(textures->metallicRoughness);
+            surface["metallicFactor"] = 1;
+            surface["roughnessFactor"] = 1;
+        }
+        if (!textures->emissive.empty()) {
+            material["emissiveTexture"] = addTexture(textures->emissive);
+            material["emissiveFactor"] = Json::array({ 1, 1, 1 });
+        }
+    }
+    Json document { { "asset", { { "version", "2.0" } } }, { "scene", 0 },
         { "scenes", Json::array({ { { "nodes", Json::array({ 0 }) } } }) },
         { "nodes", Json::array({ { { "mesh", 0 } } }) }, { "meshes", Json::array({ mesh }) },
         { "buffers", Json::array({ { { "byteLength", binary.size() } } }) },
         { "bufferViews", views }, { "accessors", accessors }, { "materials", Json::array({ material }) } };
+    if (textures) {
+        document["images"] = std::move(images);
+        document["textures"] = std::move(textureTable);
+        // Qt's sampler: linear, mipmapped, mirrored at the atlas border.
+        document["samplers"] = Json::array({ { { "magFilter", 9729 }, { "minFilter", 9987 }, { "wrapS", 33648 }, { "wrapT", 33648 } } });
+    }
     GlbJsonBuffer json(std::min(maximumGlbJsonBytes, glbJsonByteLimit(binary.size(), maximumBytes)), cancellation);
     std::ostream stream(&json);
     // Use the vendored compact serializer. Rethrow a write failure instead of continuing with a partial chunk.

@@ -42,11 +42,11 @@ namespace native {
             if (outputs.purpose == GenerationPurpose::originalExport) {
                 if ((!outputs.fbxGeometry && !outputs.objDocument && !outputs.glbDocument) || outputs.sources || outputs.surfaces || outputs.sourceBaked || outputs.previewVertexIndices || outputs.rigInput)
                     throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Original exports require an export owner and cannot return render source descriptors.");
-                if ((outputs.uvs && !outputs.fbxGeometry) || (outputs.baked && (!outputs.uvs || !outputs.useFbxAtlasUvs)))
+                if (!outputs.glbDocument && ((outputs.uvs && !outputs.fbxGeometry) || (outputs.baked && (!outputs.uvs || !outputs.useFbxAtlasUvs))))
                     throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Original baked export requires aligned FBX atlas outputs.");
             }
-            if (outputs.glbDocument && (outputs.purpose != GenerationPurpose::originalExport || outputs.uvs || outputs.baked))
-                throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Static GLB requires original geometry without atlas baking.");
+            if (outputs.glbDocument && (outputs.purpose != GenerationPurpose::originalExport || bool(outputs.uvs) != bool(outputs.baked)))
+                throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "GLB export requires original geometry and either a complete atlas bake or none.");
             if (outputs.useFbxAtlasUvs && (!outputs.fbxGeometry || !outputs.uvs))
                 throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "FBX atlas export requires geometry and UV generation outputs.");
             if (outputs.fbxGeometry)
@@ -70,7 +70,8 @@ namespace native {
         PreparedExports prepareExports(const Object& object, const Snapshot* generated, const GenerationOutputs& outputs)
         {
             PreparedExports prepared;
-            if (outputs.glbDocument)
+            // A textured GLB needs the baked maps, so it is encoded after baking.
+            if (outputs.glbDocument && !outputs.baked)
                 prepared.glb = encodeGlbGeometry(object, outputs.maximumGlbBytes, outputs.cancellation, generated);
             if (outputs.objDocument)
                 prepared.obj = std::make_unique<OwnedObjDocument>(encodeObjDocument(object, outputs.maximumObjPayloadBytes));
@@ -196,6 +197,10 @@ namespace native {
             if (!uvs || !generated)
                 throw DocumentError(DUST3D_STATUS_GENERATION_FAILED, "Baking requires locally retained UV generation metadata.");
             baked->prepare(*object, *generated, uvs->atlas());
+            if (outputs.glbDocument) {
+                const auto textures = makeGlbTextures(uvs->atlas(), baked->maps, outputs.maximumGlbPngBytes, outputs.cancellation);
+                prepared.glb = encodeGlbGeometry(*object, outputs.maximumGlbBytes, outputs.cancellation, generated, &textures);
+            }
         }
         if (surfaces)
             surfaces->finish(*mesh);
