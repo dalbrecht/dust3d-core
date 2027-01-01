@@ -13,8 +13,10 @@ def main():
     if not shared.is_dir() or not service.is_file():
         raise ValueError('Shared build root or fresh service missing')
     environment = dict(os.environ, CLANG_MODULE_CACHE_PATH=str(shared / 'clang'), SWIFT_MODULECACHE_PATH=str(shared / 'clang'))
+    # The animation target is rooted at the repository. SwiftPM scans that whole tree for changes
+    # and skips only directories named .build, so its own scratch directory needs that name here.
     command = ['xcrun', 'swift', 'build', '--build-system', 'native', '--disable-sandbox', '--package-path', str(repository),
-               '--scratch-path', str(shared / 'sdk-core'), '--cache-path', str(shared / 'swiftpm'),
+               '--scratch-path', str(shared / '.build'), '--cache-path', str(shared / 'swiftpm'),
                '--config-path', str(shared / 'config'), '--security-path', str(shared / 'security')]
     subprocess.run(command + ['--product', 'Dust3DWorkerPreview', '-j', '2'], env=environment, check=True)
     products = Path(subprocess.check_output(command + ['--show-bin-path'], env=environment, text=True).strip())

@@ -60,7 +60,13 @@ private enum ObjExportSmoke {
         else {
             throw ExportSmokeError.invalidOutput("Copied export lost its OBJ container")
         }
-        guard first == second, first.warning.isEmpty,
+        guard
+            first.warning
+                == "OBJ contains geometry only. Materials, textures, and procedural surface details are omitted."
+        else {
+            throw ExportSmokeError.invalidOutput("Copied export lost its omitted-material notice")
+        }
+        guard first == second,
             let text = String(data: first.bytes, encoding: .utf8),
             text.split(separator: "\n").contains(where: { $0.hasPrefix("v ") }),
             text.split(separator: "\n").contains(where: { $0.hasPrefix("f ") })
