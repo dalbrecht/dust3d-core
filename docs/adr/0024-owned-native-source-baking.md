@@ -29,8 +29,8 @@ seam gradients and broken-chart fallback records for retained procedural triangl
 Resolve visuals and bake through the existing shared native resolvers/domain baker.
 Compose that base with imported charts through SourceTextureBaker. This preserves
 legacy color policy, scalar/emissive/normal data and explicit unknown mappings.
-Direct imported component color-image overrides are currently unsupported and reject;
-never silently discard them in a successful bake.
+A color image on an imported part's component replaces the model's color (ADR 0220). Without decoded
+pixels it rejects; never silently discard it in a successful bake.
 
 Return packed UVs, checked tangents, model/component indices and membership, alpha/
 cutoff/sidedness policy and borrowed map views under one owner. Known mapped vertices

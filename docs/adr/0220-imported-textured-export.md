@@ -20,11 +20,14 @@ with one policy still writes one primitive without indices.
 
 FBX keeps its single material. It has no standard cutoff or side setting, so those are left out.
 
+The source bake now accepts a color image on an imported part's component, which ADR 0024 refused. Qt saves a model's
+texture that way, and its users can pick another image. As in Qt, the image replaces the model's texture, base color and
+vertex colors. The model's alpha settings, sampler, metallic, roughness and emissive values stay. Triangles without
+authored UVs keep the model's own material. A component image without decoded pixels still rejects.
+
 ## Limits
 
 - GLB with a rig still rejects here. FBX leaves the rig out, as in the baked FBX mode.
-- An image chosen for an imported part's component is still refused by the source bake.
-  Qt saves imported textures that way, so this needs its own change.
 - Content that the importer leaves out (ADR 0217) is named in the export warning.
 
 ## Verification

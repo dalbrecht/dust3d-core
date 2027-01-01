@@ -485,7 +485,7 @@ Decoded model IDs are exact byte spans from the material catalog; source buffers
 and cancellation tokens are borrowed only during the call. Results own geometry,
 source catalogs, packed UVs, tangents, complete-color maps and aligned draw policies.
 Known mapped geometry has neutral vertex modulation. Direct imported component
-color-image overrides reject explicitly until supported. No decoder or dependency
+color-image overrides replace the model's color; see ADR 0220. No decoder or dependency
 is added. See [ADR 0024](docs/adr/0024-owned-native-source-baking.md) for aggregate
 quota, workspace/cancellation limits and [verification](docs/native-source-baking-verification.md).
 The opt-in `dust3d_source_baked_mesh_load_with_mips` accepts

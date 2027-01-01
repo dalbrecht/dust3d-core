@@ -201,14 +201,6 @@ namespace native {
 
     void SourceBakedData::validateVisuals(const Snapshot& snapshot) const
     {
-        for (const auto& [identity, component] : snapshot.components) {
-            (void)identity;
-            checkCancellation(cancellation());
-            const auto part = snapshot.parts.find(String::valueOrEmpty(component, "linkData"));
-            if (String::valueOrEmpty(component, "linkDataType") == "partId" && part != snapshot.parts.end()
-                && String::valueOrEmpty(part->second, "target") == "ImportedModel" && !String::valueOrEmpty(component, "colorImageId").empty())
-                throw DocumentError(DUST3D_STATUS_UNSUPPORTED_ASSET, "Imported component color-image overrides are not yet supported by source baking.");
-        }
         m_legacy->validateVisuals(snapshot);
     }
     void appendSourceMipFallbackWarning(std::string& warning, const char* diagnostic, RetainedPayloadBudget& output)
@@ -253,10 +245,41 @@ namespace native {
         if (!remaining)
             limit("Source bake has no retained budget left for maps.");
         SourceTextureBakeInputs inputs;
+        // Qt stores an imported model's texture as its component's color image, and a user can pick another.
+        const auto componentImages = m_legacy->resolvedInputs(snapshot).images;
+        std::vector<const TextureImageView*> overrides(sources.components().size());
+        std::vector<std::string> overrideKeys(overrides.size());
+        for (size_t index = 0; index < overrides.size(); ++index) {
+            const auto component = snapshot.components.find(sources.components()[index].identity);
+            const Uuid image(component == snapshot.components.end() ? std::string() : String::valueOrEmpty(component->second, "colorImageId"));
+            if (image.isNull())
+                continue;
+            const auto found = componentImages.find(image);
+            if (found == componentImages.end())
+                throw DocumentError(DUST3D_STATUS_UNSUPPORTED_ASSET, "An imported part's color image has no decoded RGBA image.");
+            overrides[index] = &found->second;
+            overrideKeys[index] = image.toString();
+        }
+        // The override needs authored UVs. Triangles without them keep the model's own material.
+        const auto overrideOf = [&](const Dust3DImportedSurfaceTriangle& triangle) {
+            const bool canOverride = triangle.model_index != SIZE_MAX && triangle.component_index != SIZE_MAX && triangle.uv_known;
+            return canOverride && overrides[triangle.component_index] ? triangle.component_index : SIZE_MAX;
+        };
+        const auto materialKey = [&](size_t model, size_t component) {
+            const auto& identity = sources.models().at(model);
+            return component == SIZE_MAX ? identity : identity + '\n' + overrideKeys[component];
+        };
+        struct UsedMaterial {
+            size_t model;
+            size_t component;
+        };
         std::map<size_t, SourceColorEncoding> used;
+        std::map<std::string, UsedMaterial> usedMaterials;
         for (const auto& triangle : sources.triangles()) {
             checkCancellation(cancellation());
             if (triangle.model_index != SIZE_MAX) {
+                const auto component = overrideOf(triangle);
+                usedMaterials.try_emplace(materialKey(triangle.model_index, component), UsedMaterial { triangle.model_index, component });
                 const auto encoding = triangle.color_encoding == DUST3D_SURFACE_COLOR_LINEAR ? SourceColorEncoding::linear : SourceColorEncoding::srgb;
                 const auto [found, inserted] = used.emplace(triangle.model_index, encoding);
                 if (!inserted && found->second != encoding)
@@ -272,22 +295,25 @@ namespace native {
         }
         std::map<std::string, ColorTextureSampler> samplers;
         size_t samplerBytes = 0;
-        for (const auto& [index, encoding] : used) {
+        for (const auto& [key, source] : usedMaterials) {
             checkCancellation(cancellation());
-            const auto& identity = sources.models().at(index);
+            const auto& identity = sources.models().at(source.model);
+            const auto* override = source.component == SIZE_MAX ? nullptr : overrides[source.component];
             const auto& asset = assets.at(identity);
             SourceTextureMaterial material;
-            material.baseColor = asset.baseColor;
+            // Like Qt, a component image replaces the model's color instead of tinting it.
+            if (!override)
+                material.baseColor = asset.baseColor;
             material.metallic = asset.metallic;
             material.roughness = asset.roughness;
             material.emissive = asset.emissive;
             material.policy = { asset.alphaMode == GlbAlphaMode::Opaque ? SourceTextureAlphaMode::opaque : asset.alphaMode == GlbAlphaMode::Mask ? SourceTextureAlphaMode::mask
                                                                                                                                                  : SourceTextureAlphaMode::blend,
                 asset.alphaCutoff, asset.isDoubleSided };
-            material.vertexColorEncoding = encoding;
-            if (asset.image) {
+            material.vertexColorEncoding = used.at(source.model);
+            if (asset.image || override) {
                 const auto pixels = m_modelImages.find(identity);
-                if (pixels == m_modelImages.end())
+                if (!override && pixels == m_modelImages.end())
                     throw DocumentError(DUST3D_STATUS_UNSUPPORTED_ASSET, "A textured imported model has no resolved decoded RGBA image.");
                 ColorTextureSamplingOptions sampling;
                 if (asset.sampler) {
@@ -306,19 +332,20 @@ namespace native {
                     limit("Source bake sampler payload quota is exhausted.");
                 sampling.maximumPayloadBytes = available;
                 sampling.cancellation = cancellation() ? &cancellation()->cancelled : nullptr;
-                auto sampler = ColorTextureSampler::create(pixels->second, sampling);
+                auto sampler = ColorTextureSampler::create(override ? *override : pixels->second, sampling);
                 samplerBytes += sampler.payloadBytes();
-                auto inserted = samplers.emplace(identity, std::move(sampler));
+                auto inserted = samplers.emplace(key, std::move(sampler));
                 material.colorTexture = &inserted.first->second;
             }
-            inputs.materials.emplace(identity, material);
+            inputs.materials.emplace(key, material);
         }
         Object filtered;
         filtered.triangleCornerUvs.resize(count);
         for (size_t index = 0; index < count; ++index) {
             checkCancellation(cancellation());
             const auto& source = sources.triangles()[index];
-            filtered.triangleModelKeys.push_back(source.model_index == SIZE_MAX ? "" : sources.models().at(source.model_index));
+            const auto overrideComponent = overrideOf(source);
+            filtered.triangleModelKeys.push_back(source.model_index == SIZE_MAX ? "" : materialKey(source.model_index, overrideComponent));
             filtered.triangleComponentKeys.push_back(source.component_index == SIZE_MAX ? "" : sources.components().at(source.component_index).identity);
             if (source.uv_known) {
                 std::array<Vector2, 3> uvs;
@@ -333,6 +360,8 @@ namespace native {
                 colors[corner] = { source.color[corner][0], source.color[corner][1], source.color[corner][2], source.color[corner][3] };
             }
             filtered.triangles.push_back({ index * 3, index * 3 + 1, index * 3 + 2 });
+            if (overrideComponent != SIZE_MAX)
+                colors.fill(Color(1, 1, 1));
             inputs.triangleColors.push_back(colors);
         }
         Object procedural;

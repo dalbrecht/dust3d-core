@@ -364,29 +364,53 @@ void acceptedSamplerValues(const std::vector<uint8_t>& bytes)
     require(dust3d_source_baked_mesh_triangle_count(owner.get()) == 4, "Missing glTF filters use documented defaults");
 }
 
-void rejectUnsupportedImportedImageOverride(const std::vector<uint8_t>& bytes)
+void importedImageOverrideReplacesColor(const std::vector<uint8_t>& bytes)
 {
+    // Qt saves an imported model's texture as the component's color image.
     auto xml = fixtureXml(bytes);
-    const auto offset = xml.find("<component ");
-    require(offset != std::string::npos, "Missing imported component");
+    const auto offset = xml.find("<component "), partOffset = xml.find("<part ");
+    require(offset != std::string::npos && partOffset < offset, "Missing imported component");
     const std::string identity = "{44444444-4444-4444-8444-444444444444}";
-    xml.insert(offset + 11, "colorImageId='" + identity + "' ");
-    auto changed = withXml(bytes, xml);
-    DecodedFixture decoded;
-    auto descriptor = decoded.image();
-    Dust3DBakeImage legacyImage {};
-    std::memcpy(legacyImage.image_id, identity.c_str(), identity.size() + 1);
-    legacyImage.width = legacyImage.height = 1;
-    legacyImage.row_stride = legacyImage.byte_count = 4;
-    legacyImage.pixels = decoded.pixels.data();
+    xml.insert(offset + 11, "combineMode='Uncombined' colorImageId='" + identity + "' ");
+    xml.insert(partOffset + 6, "xMirrored='true' ");
+    const auto changed = withXml(bytes, xml);
+    const std::vector<uint8_t> pixels { 200, 100, 50, 255 };
+    Dust3DBakeImage image {};
+    std::memcpy(image.image_id, identity.c_str(), identity.size() + 1);
+    image.width = image.height = 1;
+    image.row_stride = image.byte_count = 4;
+    image.pixels = pixels.data();
     auto settings = options();
-    settings.model_images = &descriptor;
-    settings.model_image_count = 1;
-    settings.legacy.images = &legacyImage;
-    settings.legacy.image_count = 1;
     Dust3DError error {};
-    Owner owner(dust3d_source_baked_mesh_load(changed.data(), changed.size(), &settings, &error), dust3d_source_baked_mesh_destroy);
-    require(!owner && error.status == DUST3D_STATUS_UNSUPPORTED_ASSET, "Unsupported imported component image override cannot silently disappear in a successful bake");
+    Owner missing(dust3d_source_baked_mesh_load(changed.data(), changed.size(), &settings, &error), dust3d_source_baked_mesh_destroy);
+    require(!missing && error.status == DUST3D_STATUS_UNSUPPORTED_ASSET && error.message[0], "A component image without decoded pixels must reject");
+    settings.legacy.images = &image;
+    settings.legacy.image_count = 1;
+    for (const bool hasModelImage : { false, true }) {
+        DecodedFixture decoded;
+        auto descriptor = decoded.image();
+        settings.model_images = hasModelImage ? &descriptor : nullptr;
+        settings.model_image_count = hasModelImage;
+        Owner owner(dust3d_source_baked_mesh_load(changed.data(), changed.size(), &settings, &error), dust3d_source_baked_mesh_destroy);
+        require(bool(owner), error.message);
+        require(dust3d_source_baked_mesh_triangle_count(owner.get()) == 8 && dust3d_source_baked_mesh_model_count(owner.get()) == 1
+                && std::strcmp(dust3d_source_baked_mesh_model_id(owner.get(), 0), decoded.identity.c_str()) == 0,
+            "An override must keep the model identity");
+        const auto color = dust3d_source_baked_mesh_texture(owner.get(), DUST3D_TEXTURE_COLOR);
+        for (size_t face = 0; face < 8; ++face) {
+            const auto& triangle = dust3d_source_baked_mesh_triangles(owner.get())[face];
+            require(triangle.uv_known && triangle.policy_known && triangle.alpha_mode == DUST3D_IMPORTED_ALPHA_MASK, "An override must keep the model's alpha settings");
+            double u = 0, v = 0;
+            for (const auto& corner : triangle.uv) {
+                u += corner[0] / 3;
+                v += corner[1] / 3;
+            }
+            const auto* texel = color.pixels + size_t(v * color.height) * color.row_stride + size_t(u * color.width) * 4;
+            require(std::equal(pixels.begin(), pixels.end(), texel), "The original and mirrored part must show the untinted component image");
+        }
+        const auto metallic = dust3d_source_baked_mesh_texture(owner.get(), DUST3D_TEXTURE_METALLIC);
+        require(metallic.pixels && metallic.pixels[0] == 32, "An override must keep the model's metallic factor");
+    }
 }
 
 void mirrorsFilteredAndMixed(const std::vector<uint8_t>& bytes)
@@ -458,7 +482,7 @@ int main(int argc, char** argv)
         malformedImagesAndLimits(bytes);
         proceduralCompatibility(read(argv[1], "Capsule.ds3"));
         mirrorsFilteredAndMixed(bytes);
-        rejectUnsupportedImportedImageOverride(bytes);
+        importedImageOverrideReplacesColor(bytes);
         acceptedSamplerValues(bytes);
         texturelessAndEncodedFallback(bytes);
         preservesLargeAlphaCutoffs(bytes);
