@@ -3,6 +3,7 @@
 #include "Cancellation.h"
 #include "GenerationPipeline.h"
 #include "GlbTextures.h"
+#include "SourceBakedMesh.h"
 #include <algorithm>
 #include <dust3d/base/retained_payload_budget.h>
 #include <dust3d/base/string.h>
@@ -82,6 +83,21 @@ size_t outputQuota(size_t requested)
     return maximum;
 }
 
+/// Publish the finished document under its output quota.
+Dust3DGlbExport* retainDocument(std::vector<uint8_t> document, std::string warning, size_t maximum)
+{
+    using namespace dust3d;
+    using namespace dust3d::native;
+    auto owner = std::make_unique<Dust3DGlbExport>(Dust3DGlbExport { std::move(document), std::move(warning), 0 });
+    RetainedPayloadBudget retained(maximum);
+    retained.tryAdd(sizeof(*owner));
+    retained.accountDynamicFields(owner->document, owner->warning);
+    if (retained.isExceeded())
+        throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "GLB retained final output exceeds quota.");
+    owner->payloadBytes = retained.usedBytes();
+    return owner.release();
+}
+
 /// Generate and encode with the quota left after the owner and its warning.
 Dust3DGlbExport* generateDocument(std::unique_ptr<dust3d::Snapshot> snapshot, std::string warning, size_t maximum,
     dust3d::native::GenerationOutputs outputs)
@@ -99,14 +115,7 @@ Dust3DGlbExport* generateDocument(std::unique_ptr<dust3d::Snapshot> snapshot, st
     outputs.maximumGlbBytes = maximum - overhead.usedBytes();
     (void)generateMesh(std::move(snapshot), warning, nullptr, nullptr, nullptr, outputs);
     checkCancellation(outputs.cancellation);
-    auto owner = std::make_unique<Dust3DGlbExport>(Dust3DGlbExport { std::move(document), std::move(warning), 0 });
-    RetainedPayloadBudget retained(maximum);
-    retained.tryAdd(sizeof(*owner));
-    retained.accountDynamicFields(owner->document, owner->warning);
-    if (retained.isExceeded())
-        throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "GLB retained final output exceeds quota.");
-    owner->payloadBytes = retained.usedBytes();
-    return owner.release();
+    return retainDocument(std::move(document), std::move(warning), maximum);
 }
 
 /// Report the exception being handled. Call only from a catch block.
@@ -208,6 +217,31 @@ Dust3DGlbExport* dust3d_glb_export_load_textured(const uint8_t* bytes, size_t si
         outputs.textureSize = bake.textureSize();
         outputs.maximumGlbPngBytes = maximumPng;
         return generateDocument(std::move(snapshot), std::move(warning), maximum, outputs);
+    } catch (...) {
+        setExportError(error);
+    }
+    return nullptr;
+}
+
+Dust3DGlbExport* dust3d_glb_export_load_source_textured(const uint8_t* bytes, size_t size, const Dust3DSourceTexturedExportOptions* options, Dust3DError* error)
+{
+    using namespace dust3d::native;
+    setError(error, DUST3D_STATUS_OK, "");
+    try {
+        const SourceExportPlan plan(options, sizeof(Dust3DGlbExport));
+        if (size > maximumArchiveBytes)
+            throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "GLB source archive exceeds 64 MiB.");
+        checkCancellation(options->cancellation);
+        std::vector<uint8_t> document;
+        GenerationOutputs outputs;
+        outputs.cancellation = options->cancellation;
+        outputs.glbDocument = &document;
+        outputs.maximumGlbBytes = plan.maximumOutputBytes - sizeof(Dust3DGlbExport);
+        outputs.maximumGlbPngBytes = plan.maximumPngBytes;
+        std::lock_guard<std::mutex> lock(engineMutex());
+        checkCancellation(options->cancellation);
+        const auto source = generateSourceBake(bytes, size, plan.bake, 1, outputs, requireUnriggedAuthorship);
+        return retainDocument(std::move(document), sourceExportWarning(*source), plan.maximumOutputBytes);
     } catch (...) {
         setExportError(error);
     }

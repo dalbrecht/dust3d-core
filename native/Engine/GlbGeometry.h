@@ -69,6 +69,10 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     const auto* uvs = textures ? nullptr : object.triangleVertexUvs();
     if (textures && (textures->triangleUvs.size() != object.triangles.size() || textures->color.empty()))
         throw std::invalid_argument("GLB textures must align with triangles");
+    const bool hasPolicies = textures && !textures->materials.empty();
+    if (hasPolicies && textures->triangleMaterials.size() != object.triangles.size())
+        throw std::invalid_argument("GLB materials must align with triangles");
+    const bool hasIndices = hasPolicies && textures->materials.size() > 1;
     if (uvs && uvs->size() != object.triangles.size())
         throw std::invalid_argument("GLB UVs must align with triangles");
     const auto& proceduralUvs = object.triangleProceduralUvs;
@@ -81,7 +85,7 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
         || (cornerColors && object.triangleVertexColors.size() != object.triangles.size()))
         throw std::invalid_argument("GLB colors must align with geometry");
     const bool hasColors = vertexColors || cornerColors;
-    const size_t stride = 36 + (hasParts ? 12 : 0) + (normals ? 36 : 0) + (hasUvs ? 24 : 0) + (hasColors && !textures ? 48 : 0) + (rig ? 72 : 0);
+    const size_t stride = 36 + (hasParts ? 12 : 0) + (normals ? 36 : 0) + (hasUvs ? 24 : 0) + (hasColors && !textures ? 48 : 0) + (rig ? 72 : 0) + (hasIndices ? 12 : 0);
     const auto rigWriter = rig ? std::make_optional<GlbRigWriter>(*rig, cancellation) : std::nullopt;
     if (object.triangles.empty() || object.triangles.size() > std::min<size_t>(maximumBytes, UINT32_MAX) / stride)
         throw std::length_error("GLB geometry exceeds its bounds");
@@ -255,10 +259,33 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
         if (!textures)
             addAttribute("COLOR_0", "VEC4", offset);
     }
-    const Json primitive { { "attributes", attributes }, { "material", 0 } };
-    mesh["primitives"] = Json::array({ primitive });
+    mesh["primitives"] = Json::array();
+    if (!hasIndices) {
+        mesh["primitives"].push_back({ { "attributes", attributes }, { "material", 0 } });
+    } else {
+        // Every primitive shares the corner attributes and selects its own triangles.
+        for (size_t material = 0; material < textures->materials.size(); ++material) {
+            const auto offset = binary.size();
+            for (size_t face = 0; face < object.triangles.size(); ++face) {
+                checkBatch();
+                if (textures->triangleMaterials[face] != material)
+                    continue;
+                for (size_t corner = 0; corner < 3; ++corner) {
+                    const auto index = static_cast<uint32_t>(face * 3 + corner);
+                    for (unsigned shift = 0; shift < 32; shift += 8)
+                        binary.push_back(static_cast<uint8_t>(index >> shift));
+                }
+            }
+            if (binary.size() == offset)
+                throw std::invalid_argument("GLB materials must each own a triangle");
+            mesh["primitives"].push_back({ { "attributes", attributes }, { "indices", accessors.size() }, { "material", material } });
+            accessors.push_back({ { "bufferView", views.size() }, { "componentType", 5125 },
+                { "count", (binary.size() - offset) / 4 }, { "type", "SCALAR" } });
+            views.push_back({ { "buffer", 0 }, { "byteOffset", offset }, { "byteLength", binary.size() - offset }, { "target", 34963 } });
+        }
+    }
     Json material = { { "pbrMetallicRoughness", { { "metallicFactor", 0 }, { "roughnessFactor", 1 } } } };
-    if (hasTransparency)
+    if (hasTransparency && !hasPolicies)
         material["alphaMode"] = "BLEND";
     Json document = Json::object();
     if (rigWriter) {
@@ -307,12 +334,27 @@ inline std::vector<uint8_t> encodeGlbGeometry(const Object& object, size_t maxim
     document["buffers"] = Json::array({ { { "byteLength", binary.size() } } });
     document["bufferViews"] = std::move(views);
     document["accessors"] = std::move(accessors);
-    document["materials"] = Json::array({ material });
+    document["materials"] = Json::array();
+    if (!hasPolicies)
+        document["materials"].push_back(material);
+    else
+        for (const auto& policy : textures->materials) {
+            auto variant = material;
+            if (policy.alphaMode == SourceTextureAlphaMode::blend)
+                variant["alphaMode"] = "BLEND";
+            if (policy.alphaMode == SourceTextureAlphaMode::mask) {
+                variant["alphaMode"] = "MASK";
+                variant["alphaCutoff"] = policy.alphaCutoff;
+            }
+            if (policy.isDoubleSided)
+                variant["doubleSided"] = true;
+            document["materials"].push_back(std::move(variant));
+        }
     if (textures) {
         document["images"] = std::move(images);
         document["textures"] = std::move(textureTable);
-        // Qt's sampler: linear, mipmapped, mirrored at the atlas border.
-        document["samplers"] = Json::array({ { { "magFilter", 9729 }, { "minFilter", 9987 }, { "wrapS", 33648 }, { "wrapT", 33648 } } });
+        // Qt's sampler: linear, mipmapped when the atlas allows it, mirrored at the atlas border.
+        document["samplers"] = Json::array({ { { "magFilter", 9729 }, { "minFilter", textures->canUseMipmaps ? 9987 : 9729 }, { "wrapS", 33648 }, { "wrapT", 33648 } } });
     }
     // Every joint of every clip adds table rows, so animated files need more JSON than the importer reads.
     const auto jsonLimit = rigWriter ? maximumAnimatedGlbJsonBytes : maximumGlbJsonBytes;

@@ -485,7 +485,7 @@ Decoded model IDs are exact byte spans from the material catalog; source buffers
 and cancellation tokens are borrowed only during the call. Results own geometry,
 source catalogs, packed UVs, tangents, complete-color maps and aligned draw policies.
 Known mapped geometry has neutral vertex modulation. Direct imported component
-color-image overrides reject explicitly until supported. No decoder or dependency
+color-image overrides replace the model's color; see ADR 0220. No decoder or dependency
 is added. See [ADR 0024](docs/adr/0024-owned-native-source-baking.md) for aggregate
 quota, workspace/cancellation limits and [verification](docs/native-source-baking-verification.md).
 The opt-in `dust3d_source_baked_mesh_load_with_mips` accepts
@@ -881,7 +881,8 @@ animated or GLB export.
 GLB export is available through the C API. `dust3d_glb_export_load` writes untextured
 geometry with vertex colors. `dust3d_glb_export_load_textured` writes the baked atlas as
 embedded textures; see [ADR 0218](docs/adr/0218-textured-glb-export.md). Neither supports
-imported models or rigs. The animation product writes textured, rigged GLB files with the
+imported models or rigs. `dust3d_glb_export_load_source_textured` and its FBX counterpart add imported
+models; see [ADR 0220](docs/adr/0220-imported-textured-export.md). The animation product writes textured, rigged GLB files with the
 selected clips; see [ADR 0219](docs/adr/0219-animated-glb-export.md).
 
 `native/Engine/ObjDocument.h` encodes original double vertices and triangle/quad
