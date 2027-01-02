@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keep triangles that collapse in the preview from adding a stray material to textured GLB exports of imported models (#408).
+- Export rigs and animation together with imported models in GLB and FBX (#407).
+- Export the textures and material settings of imported models in GLB and FBX (#406).
+- Export rigs and animation in GLB (#405).
+- Export part textures in GLB (#404).
 - Retain base textures when the native source baker cannot prove chart ownership for mip filtering.
 - Add a bounded Core GLB exporter for static procedural geometry.
 - Register the SwiftPM animation library by default, without the `DUST3D_EXPERIMENTAL_ANIMATION` switch.
