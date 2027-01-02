@@ -271,6 +271,25 @@ void verifyConcavePrisms(double capOffset, bool oblique)
     verifyOverlappingSolids(first, second, 3, 3, (43.0 / 25.0) * (1 - std::abs(capOffset)));
 }
 
+// Rotating both solids keeps their shared planes, but leaves roundoff in every coordinate.
+void verifyTiltedConcavePrisms()
+{
+    for (int step = 1; step <= 12; ++step) {
+        const double turn = step * 0.5;
+        const double tilt = step * 0.3;
+        auto first = lShape(0, 0, 0);
+        auto second = lShape(0.4, 0.3, 0);
+        for (auto* prism : { &first, &second }) {
+            for (auto& p : prism->vertices) {
+                const double x = p.x() * std::cos(turn) - p.y() * std::sin(turn);
+                const double y = p.x() * std::sin(turn) + p.y() * std::cos(turn);
+                p = dust3d::Vector3(x, y * std::cos(tilt) - p.z() * std::sin(tilt), y * std::sin(tilt) + p.z() * std::cos(tilt));
+            }
+        }
+        verifyOverlappingSolids(first, second, 3, 3, 43.0 / 25.0);
+    }
+}
+
 void verifyBooleanTriangleOwnership(int mode)
 {
     const bool difference = mode == 1;
@@ -547,6 +566,7 @@ int main()
             for (double offset : { 0.2, 0.0, -0.9 })
                 verifyConcavePrisms(offset, oblique);
         }
+        verifyTiltedConcavePrisms();
         return failed ? 1 : 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
