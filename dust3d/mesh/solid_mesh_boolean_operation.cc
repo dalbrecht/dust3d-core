@@ -153,7 +153,22 @@ bool SolidMeshBooleanOperation::intersectTwoFaces(size_t firstIndex, size_t seco
             (double*)newEdge.second.constData())) {
         return false;
     }
-    if (coplanar) {
+    // Roundoff can hide that tilted faces share a plane. Their cut then lies anywhere on that plane, or is not finite.
+    const auto isOnFace = [&](const SolidMesh* mesh, size_t index, const Vector3& point) {
+        const auto& box = (*mesh->triangleAxisAlignedBoundingBoxes())[index];
+        for (size_t axis = 0; axis < 3; ++axis) {
+            const double lower = box.lowerBound()[axis];
+            const double upper = box.upperBound()[axis];
+            const double tolerance = 1e-5 * std::max({ 1.0, std::abs(lower), std::abs(upper) });
+            if (!(point[axis] >= lower - tolerance && point[axis] <= upper + tolerance))
+                return false;
+        }
+        return true;
+    };
+    const auto isCut = [&](const Vector3& point) {
+        return isOnFace(m_firstMesh, firstIndex, point) && isOnFace(m_secondMesh, secondIndex, point);
+    };
+    if (coplanar || !isCut(newEdge.first) || !isCut(newEdge.second)) {
         m_hasCoplanarContact = true;
         return false;
     }

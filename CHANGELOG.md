@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Combine overlapping parts whose faces share a tilted plane. Previously, mesh generation could fail on a coordinate error (#371).
 - Keep triangles that collapse in the preview from adding a stray material to textured GLB exports of imported models (#408).
 - Export rigs and animation together with imported models in GLB and FBX (#407).
 - Export the textures and material settings of imported models in GLB and FBX (#406).
