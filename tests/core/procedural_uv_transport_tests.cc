@@ -241,33 +241,34 @@ void partiallyUnknownBridgeOwnership()
         require(recombiner.recombine(), "Partly unknown bridge fixture did not recombine");
         const auto& groups = recombiner.generatedBridgingFaceIndices();
         const auto& boundaries = recombiner.generatedBridgingBoundaryVertices();
-        size_t unknownEndpoints = 0;
-        auto touchesUnknown = [&](const std::vector<size_t>& boundary) {
+        size_t mixedEndpoints = 0;
+        auto verifyEndpoint = [&](const std::vector<size_t>& boundary, const dust3d::Uuid& endpoint) {
+            bool touchesUnknown = false;
+            std::set<dust3d::Uuid> owners;
             for (auto vertex : boundary)
                 for (size_t face = 0; face < faces.size(); ++face) {
                     if (std::find(faces[face].begin(), faces[face].end(), vertex) == faces[face].end())
                         continue;
                     const auto& record = original->triangleProceduralUvs.at(face);
                     if (!record || record->gradient || record->componentId.isNull())
-                        return true;
+                        touchesUnknown = true;
+                    else
+                        owners.insert(record->componentId);
                 }
-            return false;
+            // An unresolved endpoint is painted in the fallback gray.
+            require(owners.empty() ? endpoint.isNull() : owners.count(endpoint) == 1,
+                "Seam endpoint must name a component that borders it");
+            mixedEndpoints += touchesUnknown && !owners.empty();
         };
         for (size_t group = 0; group < groups.size(); ++group) {
             const auto& indices = groups[group].first.empty() ? groups[group].second : groups[group].first;
             require(!indices.empty(), "Bridge has no face ordinal");
             const auto& record = result->triangleProceduralUvs.at(indices.front());
             require(record && record->gradient, "Generated bridge has no gradient record");
-            if (touchesUnknown(boundaries[group].first)) {
-                ++unknownEndpoints;
-                require(record->gradient->largeComponentId.isNull(), "Unknown incident face borrowed another incident component owner");
-            }
-            if (touchesUnknown(boundaries[group].second)) {
-                ++unknownEndpoints;
-                require(record->gradient->smallComponentId.isNull(), "Unknown incident face borrowed another incident component owner");
-            }
+            verifyEndpoint(boundaries[group].first, record->gradient->largeComponentId);
+            verifyEndpoint(boundaries[group].second, record->gradient->smallComponentId);
         }
-        require(unknownEndpoints > 0, "Fixture did not exercise a partly unknown bridge boundary");
+        require(mixedEndpoints > 0, "Fixture did not exercise a partly unknown bridge boundary");
     }
 }
 

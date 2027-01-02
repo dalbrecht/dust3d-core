@@ -27,7 +27,9 @@
 #include <dust3d/mesh/mesh_recombiner.h>
 #include <dust3d/mesh/mesh_state.h>
 #include <limits>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 
 namespace dust3d {
@@ -395,45 +397,56 @@ std::unique_ptr<MeshState> MeshState::combine(const MeshState& first, const Mesh
                     regeneratedUvs.reserve(recombiner.regeneratedFaceSources().size());
                     for (const auto& source : recombiner.regeneratedFaceSources())
                         regeneratedUvs.push_back(source ? newMeshState->triangleProceduralUvs.at(*source) : std::nullopt);
-                    // Resolve exact vertex ownership once; bridge groups borrow these stable
-                    // original records rather than repeatedly scanning every source face.
-                    std::vector<const Uuid*> vertexOwners(combinedVertices.size(), nullptr);
-                    std::vector<bool> ambiguousVertexOwners(combinedVertices.size(), false);
+                    // A seam blends between the parts it joins. Its edges often touch earlier
+                    // seams, other parts or unmapped faces, so count the mapped faces of each
+                    // component around every vertex.
+                    std::vector<std::map<Uuid, size_t>> vertexOwners(combinedVertices.size());
                     for (size_t index = 0; index < combinedFaces.size(); ++index) {
                         const auto* record = index < originalUvs.size() && originalUvs[index] ? &*originalUvs[index] : nullptr;
-                        for (const auto vertex : combinedFaces[index]) {
-                            // One mapped incident face cannot prove ownership when
-                            // another contributor is unmapped or has mixed owners.
-                            if (!record || record->gradient || record->componentId.isNull()) {
-                                ambiguousVertexOwners.at(vertex) = true;
-                                continue;
-                            }
-                            const auto& owner = record->componentId;
-                            auto& known = vertexOwners.at(vertex);
-                            if (known && *known != owner)
-                                ambiguousVertexOwners.at(vertex) = true;
-                            else if (!known)
-                                known = &owner;
-                        }
+                        if (!record || record->gradient || record->componentId.isNull())
+                            continue;
+                        for (const auto vertex : combinedFaces[index])
+                            ++vertexOwners.at(vertex)[record->componentId];
                     }
-                    auto boundaryOwner = [&](const std::vector<size_t>& boundary) {
-                        const Uuid* candidate = nullptr;
+                    auto boundaryOwner = [&](const std::vector<size_t>& boundary, std::optional<size_t> sample) {
+                        // The reference colors a seam from one sample corner and prefers the
+                        // lowest component ID there.
+                        if (sample && !vertexOwners.at(*sample).empty())
+                            return vertexOwners.at(*sample).begin()->first;
+                        std::map<Uuid, size_t> votes;
                         for (const auto vertex : boundary) {
-                            const auto* owner = vertexOwners.at(vertex);
-                            // Every endpoint sample must have one proven owner.
-                            if (!owner || ambiguousVertexOwners.at(vertex) || (candidate && *candidate != *owner))
-                                return Uuid();
-                            candidate = owner;
+                            for (const auto& owner : vertexOwners.at(vertex))
+                                votes[owner.first] += owner.second;
                         }
-                        return candidate ? *candidate : Uuid();
+                        const auto best = std::max_element(votes.begin(), votes.end(), [](const auto& first, const auto& second) {
+                            return first.second < second.second;
+                        });
+                        return best == votes.end() ? Uuid() : best->first;
                     };
                     const auto& groups = recombiner.generatedBridgingFaceIndices();
                     const auto& boundaries = recombiner.generatedBridgingBoundaryVertices();
+                    const auto& bridgeInputs = recombiner.regeneratedVertexInputIndices();
                     const double minimum = .5 / 512;
                     const double maximum = 1 - minimum;
                     const double middle = (minimum + maximum) * .5;
                     for (size_t group = 0; group < groups.size() && group < boundaries.size(); ++group) {
-                        const ProceduralUvGradient gradient { Uuid::createUuid(), boundaryOwner(boundaries[group].first), boundaryOwner(boundaries[group].second) };
+                        // The first bridge triangle in position order holds the sample corners.
+                        const bool hasLargeFan = !groups[group].first.empty();
+                        std::optional<size_t> largeSample, smallSample;
+                        std::optional<std::array<PositionKey, 3>> firstKey;
+                        for (const auto index : hasLargeFan ? groups[group].first : groups[group].second) {
+                            const auto& face = recombiner.regeneratedFaces().at(index);
+                            const std::array<size_t, 3> corners { bridgeInputs.at(face[0]), bridgeInputs.at(face[1]), bridgeInputs.at(face[2]) };
+                            const std::array<PositionKey, 3> key { PositionKey(combinedVertices.at(corners[0])),
+                                PositionKey(combinedVertices.at(corners[1])), PositionKey(combinedVertices.at(corners[2])) };
+                            if (firstKey && !(key < *firstKey))
+                                continue;
+                            firstKey = key;
+                            largeSample = corners[hasLargeFan ? 0 : 2];
+                            smallSample = corners[hasLargeFan ? 2 : 0];
+                        }
+                        const ProceduralUvGradient gradient { Uuid::createUuid(), boundaryOwner(boundaries[group].first, largeSample),
+                            boundaryOwner(boundaries[group].second, smallSample) };
                         newMeshState->proceduralGradientOrder.push_back(gradient.chartId);
                         auto assign = [&](const std::vector<size_t>& indices, const std::array<Vector2, 3>& corners) {
                             for (const auto index : indices) {
