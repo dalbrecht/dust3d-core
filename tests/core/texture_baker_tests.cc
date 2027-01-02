@@ -106,6 +106,29 @@ void imageOrientation()
     inputs.images[imageId].rowStride = 7;
     rejects([&] { fixture.bake(inputs); }, dust3d::TextureBakeErrorCode::invalidInput);
 }
+void smallestMapCountsOnlyProducedMaps()
+{
+    Fixture fixture;
+    fixture.options.colorSize = 64;
+    fixture.options.materialSize = 32;
+    fixture.options.normalSize = 16;
+    const auto smallest = [&](const dust3d::TextureBakeInputs& inputs) {
+        return dust3d::TextureBaker::smallestMapSize(fixture.object, fixture.atlas, inputs, fixture.options);
+    };
+    dust3d::TextureBakeInputs inputs;
+    require(smallest(inputs) == 64, "Absent material and normal maps must not count");
+    inputs.materials[componentId].metallic = 0.5;
+    require(smallest(inputs) == 32, "A material map must count");
+    dust3d::ClothFolds::Fold fold;
+    fold.points = { { 0.5, 0, 0 }, { 0.5, 1, 0 } };
+    fold.normals = { { 0, 0, 1 }, { 0, 0, 1 } };
+    fold.width = 0.2;
+    fold.depth = 0.04;
+    inputs.surfaces[componentId].folds = { fold };
+    require(smallest(inputs) == 32, "Folds without strength produce no normal map");
+    inputs.surfaces[componentId].wrinkleStrength = 1;
+    require(fixture.bake(inputs).normal.has_value() && smallest(inputs) == 16, "A normal map must count");
+}
 void surfaceDetails()
 {
     Fixture fixture;
@@ -1247,6 +1270,7 @@ int main(int argc, char* argv[])
         imageOrientation();
         boundaries();
         surfaceDetails();
+        smallestMapCountsOnlyProducedMaps();
         obliqueFoldGutterKeepsTheNearestRasterSeed();
         malformedSurfaceInputs();
         gradientQuantization();

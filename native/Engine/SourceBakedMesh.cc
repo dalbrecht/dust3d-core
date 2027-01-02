@@ -446,6 +446,13 @@ namespace native {
                 legacy.triangleUvKnown[proceduralToRetained[index]] = proceduralAtlas.triangleUvKnown[index];
             }
         };
+        TextureBakeOptions proceduralOptions;
+        proceduralOptions.colorSize = m_options.legacy.color_size;
+        proceduralOptions.normalSize = m_options.legacy.normal_size;
+        proceduralOptions.materialSize = m_options.legacy.material_size;
+        proceduralOptions.maximumSpatialGridEntries = m_options.legacy.maximum_spatial_grid_entries;
+        proceduralOptions.maximumPayloadBytes = m_options.legacy.maximum_bake_payload_bytes;
+        proceduralOptions.cancellation = cancellation() ? &cancellation()->cancelled : nullptr;
         SourceUvAtlasOptions atlasOptions;
         atlasOptions.textureSize = m_options.legacy.atlas_texture_size;
         atlasOptions.maximumPayloadBytes = m_options.maximum_atlas_payload_bytes;
@@ -454,7 +461,10 @@ namespace native {
         layOutProcedural(ChartPacker::defaultPadding);
         auto atlas = SourceUvAtlasBuilder::build(filtered, legacy, atlasOptions);
         if (m_maximumMipLevels > 1) {
-            const size_t smallestMap = std::min({ m_options.legacy.color_size, m_options.legacy.material_size, m_options.legacy.normal_size });
+            // Color and material maps always exist here. Only some documents have a normal map.
+            size_t smallestMap = std::min(m_options.legacy.color_size, m_options.legacy.material_size);
+            if (atlas.legacyChart)
+                smallestMap = std::min(smallestMap, TextureBaker::smallestMapSize(procedural, proceduralAtlas, m_legacy->resolvedInputs(snapshot), proceduralOptions));
             const auto spacing = mipChartSpacing(filtered, legacy, atlasOptions, atlas, proceduralAtlas.layouts, smallestMap, m_maximumMipLevels - 1);
             if (spacing.procedural > ChartPacker::defaultPadding)
                 layOutProcedural(spacing.procedural);
@@ -465,14 +475,7 @@ namespace native {
         }
         if (!procedural.triangles.empty()) {
             if (std::any_of(proceduralAtlas.triangleUvKnown.begin(), proceduralAtlas.triangleUvKnown.end(), [](uint8_t known) { return known != 0; })) {
-                TextureBakeOptions bakeOptions;
-                bakeOptions.colorSize = m_options.legacy.color_size;
-                bakeOptions.normalSize = m_options.legacy.normal_size;
-                bakeOptions.materialSize = m_options.legacy.material_size;
-                bakeOptions.maximumSpatialGridEntries = m_options.legacy.maximum_spatial_grid_entries;
-                bakeOptions.maximumPayloadBytes = m_options.legacy.maximum_bake_payload_bytes;
-                bakeOptions.cancellation = cancellation() ? &cancellation()->cancelled : nullptr;
-                legacyBake = TextureBaker::bake(procedural, proceduralAtlas, m_legacy->resolvedInputs(snapshot), bakeOptions);
+                legacyBake = TextureBaker::bake(procedural, proceduralAtlas, m_legacy->resolvedInputs(snapshot), proceduralOptions);
                 inputs.legacy.color = borrowed(legacyBake->color);
                 if (legacyBake->normal)
                     inputs.legacy.normal = borrowed(*legacyBake->normal);

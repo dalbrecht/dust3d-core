@@ -156,6 +156,12 @@ void severalChartsKeepLevels(const std::vector<uint8_t>& bytes, double expected)
     auto owner = load(bytes, settings);
     require(dust3d_source_baked_mesh_maximum_sampling_lod(owner.get()) == expected, "Documents with several charts must keep their smaller levels");
     require(dust3d_source_baked_mesh_texture_level_count(owner.get(), DUST3D_TEXTURE_COLOR) == 1 + static_cast<size_t>(expected), "Every permitted level must be available");
+    // These documents have no normal map, so its size must not limit the levels.
+    settings.source.legacy.normal_size = 1;
+    auto unusedNormal = load(bytes, settings);
+    require(!dust3d_source_baked_mesh_texture(unusedNormal.get(), DUST3D_TEXTURE_NORMAL).pixels, "The fixture must have no normal map");
+    require(dust3d_source_baked_mesh_maximum_sampling_lod(unusedNormal.get()) == expected, "The size of an absent normal map must not limit the levels");
+    settings.source.legacy.normal_size = 256;
     // Spacing is only for levels: one-level and base-only requests keep the same layout as before.
     settings.maximum_levels = 1;
     auto base = load(bytes, settings);
