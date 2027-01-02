@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Write the file ID, creation time and other standard sections in FBX exports, as the original app does.
 - Blend the seams between combined parts from the colors of the parts they join. Previously, seams that touched another seam could turn gray in textures.
 - Keep the original faces of combined parts when only an unused Boolean result needs repair. Previously, some models gained many extra faces.
 - Combine overlapping parts whose faces share a tilted plane. Previously, mesh generation could fail on a coordinate error (#371).
