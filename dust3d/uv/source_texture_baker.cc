@@ -3,6 +3,7 @@
 #include <cmath>
 #include <dust3d/base/retained_payload_budget.h>
 #include <dust3d/uv/source_texture_baker.h>
+#include <functional>
 #include <limits>
 namespace dust3d {
 namespace {
@@ -545,6 +546,82 @@ namespace {
         }
         return image;
     }
+    /// Base maps in kind order: color, metallic, roughness, emissive, normal. Absent maps are null.
+    using BaseMaps = std::array<const TextureImage*, 5>;
+    using LevelMaps = std::array<std::vector<TextureImage>, 5>;
+    void chargeLevels(RetainedPayloadBudget& budget, size_t count, size_t width = 1)
+    {
+        if (!budget.tryAdd(count, width))
+            limit("Source texture mip chain exceeds its retained payload quota");
+    }
+    /// Filter the levels whose charts stay isolated. Planned already holds the retained base bytes.
+    /// Admit may withdraw base texels that were resampled from outside their chart.
+    size_t filterLevels(const std::vector<SourceUvChart>& charts, bool canOwn, const BaseMaps& bases, size_t maximumLevels,
+        RetainedPayloadBudget& planned, Work& work, const std::function<void(std::vector<uint32_t>&, size_t, int)>& admit, LevelMaps& output)
+    {
+        const auto& options = work.options;
+        size_t minimumSize = std::numeric_limits<size_t>::max();
+        std::array<size_t, 5> mapSizes {};
+        for (size_t map = 0; map < bases.size(); ++map)
+            if (bases[map]) {
+                mapSizes[map] = bases[map]->width;
+                minimumSize = std::min(minimumSize, mapSizes[map]);
+            }
+        size_t additional = 0;
+        auto hasInteriorCenters = [&](size_t size) {
+            for (const auto& chart : charts) {
+                checkCancellation(options);
+                const double x = std::max(0.0, std::ceil(chart.left * size - .5));
+                const double y = std::max(0.0, std::ceil(chart.top * size - .5));
+                if (x >= size || y >= size || x + .5 >= (chart.left + chart.width) * size || y + .5 >= (chart.top + chart.height) * size)
+                    return false;
+            }
+            return true;
+        };
+        auto hasAllInteriorCenters = [&] {
+            for (size_t size : mapSizes)
+                if (size && !hasInteriorCenters(size))
+                    return false;
+            return true;
+        };
+        rejectOverlaps(charts, options);
+        const bool canFilter = canOwn && hasAllInteriorCenters() && !hasChartOverlap(charts, options, 1.0 / minimumSize);
+        while (canFilter && minimumSize > 1 && additional + 1 < maximumLevels) {
+            minimumSize /= 2;
+            for (auto& size : mapSizes)
+                size /= 2;
+            if (!hasAllInteriorCenters() || hasChartOverlap(charts, options, 1.0 / minimumSize))
+                break;
+            ++additional;
+        }
+        std::vector<const SourceUvChart*> chartViews;
+        for (const auto& chart : charts)
+            chartViews.push_back(&chart);
+        for (const auto* base : bases) {
+            if (!base)
+                continue;
+            chargeLevels(planned, additional, sizeof(TextureImage));
+            size_t size = base->width;
+            for (size_t level = 0; level < additional; ++level) {
+                size /= 2;
+                chargeLevels(planned, size * size, 4);
+            }
+        }
+        for (size_t map = 0; map < bases.size(); ++map) {
+            if (!bases[map])
+                continue;
+            auto& levels = output[map];
+            levels.reserve(additional);
+            for (size_t level = 0; level < additional; ++level) {
+                const auto& source = levels.empty() ? *bases[map] : levels.back();
+                auto previousOwners = chartOwnershipForCharts(source.width, chartViews, work, 0, false);
+                if (!level && admit)
+                    admit(previousOwners, source.width, static_cast<int>(map));
+                levels.push_back(filterMip(source, static_cast<int>(map), chartViews, previousOwners, work));
+            }
+        }
+        return additional;
+    }
 }
 SourceTextureBakeResult SourceTextureBaker::bake(const SourceUvAtlas& atlas, const SourceTextureBakeInputs& inputs, const SourceTextureBakeOptions& options)
 {
@@ -655,67 +732,17 @@ SourceTextureMipBakeResult SourceTextureBaker::bakeMipChain(const SourceUvAtlas&
             charts.push_back(*triangle.importedChart);
         }
     }
-    size_t minimumSize = std::min(result.base.color.width, result.base.metallic.width);
-    if (result.base.normal)
-        minimumSize = std::min(minimumSize, result.base.normal->width);
-    std::array<size_t, 5> mapSizes { result.base.color.width, result.base.metallic.width, result.base.roughness.width, result.base.emissive.width, result.base.normal ? result.base.normal->width : 0 };
-    size_t additional = 0;
-    auto hasInteriorCenters = [&](size_t size) {
-        for (const auto& chart : charts) {
-            checkCancellation(options.bake);
-            const double x = std::max(0.0, std::ceil(chart.left * size - .5));
-            const double y = std::max(0.0, std::ceil(chart.top * size - .5));
-            if (x >= size || y >= size || x + .5 >= (chart.left + chart.width) * size || y + .5 >= (chart.top + chart.height) * size)
-                return false;
-        }
-        return true;
-    };
-    auto hasAllInteriorCenters = [&] {
-        for (size_t size : mapSizes)
-            if (size && !hasInteriorCenters(size))
-                return false;
-        return true;
-    };
-    rejectOverlaps(charts, options.bake);
-    const bool canFilter = hasLegacyOwnership && hasAllInteriorCenters() && !hasChartOverlap(charts, options.bake, 1.0 / minimumSize);
-    while (canFilter && minimumSize > 1 && additional + 1 < options.maximumLevels) {
-        minimumSize /= 2;
-        for (auto& size : mapSizes)
-            size /= 2;
-        if (!hasAllInteriorCenters() || hasChartOverlap(charts, options.bake, 1.0 / minimumSize))
-            break;
-        ++additional;
-    }
-    std::vector<const SourceUvChart*> chartViews;
-    for (const auto& chart : charts)
-        chartViews.push_back(&chart);
     const size_t maximum = options.bake.maximumPayloadBytes ? options.bake.maximumPayloadBytes : 256 * 1024 * 1024;
-    auto charge = [](RetainedPayloadBudget& budget, size_t count, size_t width = 1) {
-        if (!budget.tryAdd(count, width))
-            limit("Source texture mip chain exceeds its retained payload quota");
-    };
     auto accountBase = [&](RetainedPayloadBudget& budget) {
-        charge(budget, 1, sizeof(SourceTextureMipBakeResult));
-        charge(budget, result.base.trianglePolicies.capacity(), sizeof(std::optional<SourceTexturePolicy>));
+        chargeLevels(budget, 1, sizeof(SourceTextureMipBakeResult));
+        chargeLevels(budget, result.base.trianglePolicies.capacity(), sizeof(std::optional<SourceTexturePolicy>));
         for (const auto* image : { &result.base.color, &result.base.metallic, &result.base.roughness, &result.base.emissive })
-            charge(budget, image->pixels.capacity());
+            chargeLevels(budget, image->pixels.capacity());
         if (result.base.normal)
-            charge(budget, result.base.normal->pixels.capacity());
+            chargeLevels(budget, result.base.normal->pixels.capacity());
     };
     RetainedPayloadBudget planned(maximum);
     accountBase(planned);
-    auto planLevels = [&](size_t size) {
-        charge(planned, additional, sizeof(TextureImage));
-        for (size_t level = 0; level < additional; ++level) {
-            size /= 2;
-            charge(planned, size * size, 4);
-        }
-    };
-    planLevels(result.base.color.width);
-    for (size_t map = 0; map < 3; ++map)
-        planLevels(result.base.metallic.width);
-    if (result.base.normal)
-        planLevels(result.base.normal->width);
     auto admitBaseSamples = [&](std::vector<uint32_t>& owners, size_t size, int kind) {
         if (!atlas.legacyChart || !options.legacyAtlas)
             return;
@@ -745,33 +772,73 @@ SourceTextureMipBakeResult SourceTextureBaker::bakeMipChain(const SourceUvAtlas&
                 owners[index] = std::numeric_limits<uint32_t>::max();
         }
     };
-    auto appendLevels = [&](std::vector<TextureImage>& levels, const TextureImage& base, int kind) {
-        levels.reserve(additional);
-        for (size_t level = 0; level < additional; ++level) {
-            const auto& source = levels.empty() ? base : levels.back();
-            auto previousOwners = chartOwnershipForCharts(source.width, chartViews, work, 0, false);
-            if (!level)
-                admitBaseSamples(previousOwners, source.width, kind);
-            levels.push_back(filterMip(source, kind, chartViews, previousOwners, work));
-        }
-    };
-    appendLevels(result.colorLevels, result.base.color, 0);
-    appendLevels(result.metallicLevels, result.base.metallic, 1);
-    appendLevels(result.roughnessLevels, result.base.roughness, 2);
-    appendLevels(result.emissiveLevels, result.base.emissive, 3);
-    if (result.base.normal)
-        appendLevels(result.normalLevels, *result.base.normal, 4);
+    const BaseMaps bases { &result.base.color, &result.base.metallic, &result.base.roughness, &result.base.emissive, result.base.normal ? &*result.base.normal : nullptr };
+    LevelMaps levels;
+    const size_t additional = filterLevels(charts, hasLegacyOwnership, bases, options.maximumLevels, planned, work, admitBaseSamples, levels);
+    result.colorLevels = std::move(levels[0]);
+    result.metallicLevels = std::move(levels[1]);
+    result.roughnessLevels = std::move(levels[2]);
+    result.emissiveLevels = std::move(levels[3]);
+    result.normalLevels = std::move(levels[4]);
     RetainedPayloadBudget retained(maximum);
     accountBase(retained);
     for (const auto* levels : { &result.colorLevels, &result.metallicLevels, &result.roughnessLevels, &result.emissiveLevels, &result.normalLevels }) {
-        charge(retained, levels->capacity(), sizeof(TextureImage));
+        chargeLevels(retained, levels->capacity(), sizeof(TextureImage));
         for (const auto& image : *levels)
-            charge(retained, image.pixels.capacity());
+            chargeLevels(retained, image.pixels.capacity());
     }
     checkCancellation(options.bake);
     result.maximumSamplingLod = additional;
     result.payloadBytes = retained.usedBytes();
     result.rasterSamples = work.samples;
+    return result;
+}
+
+TextureLevelResult SourceTextureBaker::buildLevels(const UvAtlas& atlas, const TextureBakeResult& base, const SourceTextureBakeOptions& options, size_t maximumLevels)
+{
+    if (!maximumLevels || maximumLevels > 14)
+        invalid("Source texture mip level count must be in 1..14");
+    checkCancellation(options);
+    if (!options.maximumChartCount || options.maximumChartCount > 100000 || !options.maximumRasterSamples || options.maximumRasterSamples > 1000000000
+        || options.maximumPayloadBytes > 256 * 1024 * 1024)
+        invalid("Source texture bake options exceed supported limits");
+    if (atlas.layouts.size() > options.maximumChartCount)
+        limit("Procedural mip chart count exceeds its work limit");
+    if (atlas.triangleUvs.size() != atlas.triangleUvKnown.size())
+        invalid("Procedural mip atlas does not match known source triangles");
+    const auto view = [](const std::optional<TextureImage>& image) { return image ? &*image : nullptr; };
+    const BaseMaps bases { &base.color, view(base.metallic), view(base.roughness), view(base.emissive), view(base.normal) };
+    for (const auto* image : bases)
+        if (image && (!image->width || image->width > 8192 || image->width != image->height || image->pixels.size() != image->width * image->height * 4))
+            invalid("Procedural mip base maps must be complete square images");
+    Work work { options };
+    std::vector<SourceUvChart> charts;
+    for (const auto& layout : atlas.layouts) {
+        checkCancellation(options);
+        charts.push_back({ layout.left, layout.top, layout.width, layout.height, false });
+        validateChart(charts.back());
+    }
+    TextureLevelResult result;
+    for (size_t index = 0; index < atlas.triangleUvs.size() && !result.hasUnprovenOwnership; ++index) {
+        checkCancellation(options);
+        if (!atlas.triangleUvKnown[index])
+            continue;
+        const auto& uvs = atlas.triangleUvs[index];
+        result.hasUnprovenOwnership = std::none_of(charts.begin(), charts.end(), [&](const SourceUvChart& chart) {
+            work.step();
+            return std::all_of(uvs.begin(), uvs.end(), [&](const Vector2& uv) { return contains(chart, uv); });
+        });
+    }
+    RetainedPayloadBudget planned(options.maximumPayloadBytes ? options.maximumPayloadBytes : 256 * 1024 * 1024);
+    LevelMaps levels;
+    const bool canOwn = !charts.empty() && !result.hasUnprovenOwnership;
+    result.maximumSamplingLod = filterLevels(charts, canOwn, bases, maximumLevels, planned, work, nullptr, levels);
+    result.color = std::move(levels[0]);
+    result.metallic = std::move(levels[1]);
+    result.roughness = std::move(levels[2]);
+    result.emissive = std::move(levels[3]);
+    result.normal = std::move(levels[4]);
+    checkCancellation(options);
     return result;
 }
 }

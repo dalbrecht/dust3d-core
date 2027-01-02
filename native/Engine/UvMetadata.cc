@@ -136,7 +136,8 @@ namespace native {
         return { DUST3D_UV_COMPONENT, found->second };
     }
 
-    void UvMetadata::prepare(const Object& object, const Snapshot& generated, const std::map<Uuid, UvAtlasImage>& images, size_t textureSize)
+    void UvMetadata::prepare(const Object& object, const Snapshot& generated, const std::map<Uuid, UvAtlasImage>& images, size_t textureSize,
+        const std::function<float(const UvAtlas&)>& chooseSpacing)
     {
         const auto components = resolvedComponents(generated, images);
         UvAtlasOptions options;
@@ -146,6 +147,11 @@ namespace native {
         if (options.maximumPayloadBytes == 0)
             throw DocumentError(DUST3D_STATUS_LIMIT_EXCEEDED, "No UV metadata budget remains for the atlas.");
         auto atlas = UvAtlasBuilder::build(object, components, options);
+        if (chooseSpacing) {
+            options.chartPadding = chooseSpacing(atlas);
+            if (options.chartPadding > ChartPacker::defaultPadding)
+                atlas = UvAtlasBuilder::build(object, components, options);
+        }
         charge(atlas.payloadBytes);
         charge(atlas.layouts.size(), sizeof(Dust3DUvChart));
         charge(atlas.gradients.size(), sizeof(Dust3DUvGradient));

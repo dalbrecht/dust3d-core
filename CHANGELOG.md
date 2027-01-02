@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the textures of a small imported model next to a much larger part. Previously, baking and textured export failed because its triangles fell between texels.
+- Add `dust3d_baked_mesh_load_with_mips`, which also returns smaller texture levels for models without imported parts (#59).
 - Space texture charts wider when smaller texture levels are requested, so models with several parts keep those levels. Previously, only models with a single chart did (#59).
 - Write the file ID, creation time and other standard sections in FBX exports, as the original app does.
 - Blend the seams between combined parts from the colors of the parts they join. Previously, seams that touched another seam could turn gray in textures.

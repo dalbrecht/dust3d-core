@@ -65,6 +65,7 @@ add_library(dust3d_engine STATIC
     native/Engine/GeneratedRigInput.cc
     native/Engine/RigFinalData.cc
     native/Engine/SourceBakedMesh.cc
+    native/Engine/TextureLevelSpacing.cc
     native/Engine/ImportedSurface.cc
     native/Engine/ImportedAssets.cc
     native/Engine/ImportedModels.cc

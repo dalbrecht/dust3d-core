@@ -3,6 +3,7 @@
 #define DUST3D_UV_SOURCE_TEXTURE_BAKER_H_
 #include <dust3d/uv/color_texture_sampler.h>
 #include <dust3d/uv/source_uv_atlas.h>
+#include <dust3d/uv/texture_baker.h>
 namespace dust3d {
 enum class SourceColorEncoding { linear,
     srgb };
@@ -87,8 +88,29 @@ struct SourceTextureMipBakeResult {
         return hasUnprovenLegacyOwnership ? "Known procedural mip triangle has no single owning island; mipmaps are disabled." : "";
     }
 };
+/// Smaller levels for an existing procedural bake. Each list omits the base and is empty for an absent map.
+struct TextureLevelResult {
+    std::vector<TextureImage> color;
+    std::vector<TextureImage> normal;
+    std::vector<TextureImage> metallic;
+    std::vector<TextureImage> roughness;
+    std::vector<TextureImage> emissive;
+    double maximumSamplingLod = 0;
+    bool hasUnprovenOwnership = false; // A mapped triangle fits no single chart, so there are no levels.
+};
 class SourceTextureBaker {
 public:
+    /// Filter chart-isolated levels for maps that TextureBaker already made from this atlas.
+    /// The rules of bakeMipChain() decide how many levels there are. The base is only read.
+    /// @param atlas The atlas the maps were baked with. Its layouts are the charts.
+    /// @param base Square maps; absent optional maps stay absent.
+    /// @param options Chart, work and cancellation limits. The payload limit counts the additional levels only,
+    /// and the map dimensions are ignored.
+    /// @param maximumLevels Includes the base; supported range 1..14.
+    /// @throws TextureBakeError Invalid inputs, exceeded quota or cancellation.
+    /// Example: `auto levels = SourceTextureBaker::buildLevels(atlas, maps, {}, 4);`
+    static TextureLevelResult buildLevels(const UvAtlas& atlas, const TextureBakeResult& base, const SourceTextureBakeOptions& options = {}, size_t maximumLevels = 14);
+
     /// Bake owned base maps and chart-isolated, area-filtered additional mip levels.
     /// @param atlas Coherent source chart layout, subject to the same admission as bake().
     /// @param inputs Exact resolved materials and borrowed images, valid for this call.

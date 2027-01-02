@@ -2,6 +2,7 @@
 #include "SourceBakedMesh.h"
 #include "GenerationPipeline.h"
 #include "ImportedModels.h"
+#include "TextureLevelSpacing.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -158,66 +159,6 @@ namespace native {
             return { image.width, image.height, image.width * 4, image.pixels.size(), image.pixels.data() };
         }
     }
-    namespace {
-        struct MipChartSpacing {
-            float atlas = ChartPacker::defaultPadding;
-            float procedural = ChartPacker::defaultPadding;
-        };
-        /// Choose the spacing for the most additional texture levels, up to the requested number, that
-        /// costs each chart little resolution. The baker still proves every level on the final layout.
-        MipChartSpacing mipChartSpacing(const Object& object, const UvAtlas& legacy, SourceUvAtlasOptions options,
-            const SourceUvAtlas& unspaced, const std::vector<UvMapPacker::Layout>& proceduralCharts, size_t smallestMap, size_t additionalLevels)
-        {
-            constexpr double maximumLoss = 0.15;
-            size_t atlasCharts = unspaced.legacyChart ? 1 : 0;
-            // A level needs a texel center inside every chart, so a tiny chart rules levels out at any spacing.
-            double smallestChart = 1;
-            for (const auto& triangle : unspaced.triangles) {
-                if (!triangle.importedChart)
-                    continue;
-                ++atlasCharts;
-                smallestChart = std::min({ smallestChart, triangle.importedChart->width, triangle.importedChart->height });
-            }
-            if (unspaced.legacyChart) {
-                const double region = std::min(unspaced.legacyChart->width, unspaced.legacyChart->height);
-                for (const auto& chart : proceduralCharts)
-                    smallestChart = std::min({ smallestChart, chart.width * region, chart.height * region });
-            }
-            // Each side needs one texel at the smallest level. Charts packed in rows lose this much of their width.
-            const auto padding = [&](double texels, double size, size_t charts) -> std::optional<float> {
-                if (charts < 2)
-                    return ChartPacker::defaultPadding;
-                const double fraction = (texels + 0.25) / size;
-                if (fraction <= ChartPacker::defaultPadding)
-                    return ChartPacker::defaultPadding;
-                if (2 * fraction * std::sqrt(static_cast<double>(charts)) > maximumLoss || fraction > ChartPacker::maximumPadding)
-                    return std::nullopt;
-                return static_cast<float>(fraction);
-            };
-            for (size_t level = additionalLevels; level > 0; --level) {
-                const double texels = std::ldexp(1.0, static_cast<int>(level));
-                if (smallestChart * (1 - maximumLoss) * smallestMap < texels)
-                    continue;
-                const auto atlasPadding = padding(texels, static_cast<double>(smallestMap), atlasCharts);
-                if (!atlasPadding)
-                    continue;
-                // The procedural region is scaled down inside the atlas, and its charts with it.
-                double region = 1;
-                if (unspaced.legacyChart) {
-                    options.chartPadding = *atlasPadding;
-                    const auto chart = *atlasPadding > ChartPacker::defaultPadding
-                        ? SourceUvAtlasBuilder::build(object, legacy, options).legacyChart
-                        : unspaced.legacyChart;
-                    region = std::min(chart->width, chart->height);
-                }
-                const auto proceduralPadding = padding(texels, smallestMap * region, unspaced.legacyChart ? proceduralCharts.size() : 0);
-                if (proceduralPadding)
-                    return { *atlasPadding, *proceduralPadding };
-            }
-            return {};
-        }
-    }
-
     SourceBakedData::SourceBakedData(const Dust3DSourceBakeOptions& options, ImportedModels& imports, size_t maximumMipLevels, bool preserveVertexColors)
         : m_options(options)
         , m_maximumOutputBytes(quota(options.maximum_output_payload_bytes, maximumBytes))
@@ -453,19 +394,22 @@ namespace native {
         proceduralOptions.maximumSpatialGridEntries = m_options.legacy.maximum_spatial_grid_entries;
         proceduralOptions.maximumPayloadBytes = m_options.legacy.maximum_bake_payload_bytes;
         proceduralOptions.cancellation = cancellation() ? &cancellation()->cancelled : nullptr;
+        layOutProcedural(ChartPacker::defaultPadding);
+        const bool hasProceduralCharts = std::any_of(proceduralAtlas.triangleUvKnown.begin(), proceduralAtlas.triangleUvKnown.end(), [](uint8_t known) { return known != 0; });
+        // Color and material maps always exist here. Only some documents have a normal map.
+        size_t smallestMap = std::min(m_options.legacy.color_size, m_options.legacy.material_size);
+        if (hasProceduralCharts)
+            smallestMap = std::min(smallestMap, TextureBaker::smallestMapSize(procedural, proceduralAtlas, m_legacy->resolvedInputs(snapshot), proceduralOptions));
         SourceUvAtlasOptions atlasOptions;
-        atlasOptions.textureSize = m_options.legacy.atlas_texture_size;
+        // The packer keeps charts at least one unit wide. At three texels a unit, a small imported triangle
+        // always covers a texel center, whatever density the procedural charts use.
+        atlasOptions.textureSize = std::min(m_options.legacy.atlas_texture_size, std::max<size_t>(1, smallestMap / 3));
         atlasOptions.maximumPayloadBytes = m_options.maximum_atlas_payload_bytes;
         atlasOptions.maximumChartCount = m_options.maximum_chart_count;
         atlasOptions.cancellation = cancellation() ? &cancellation()->cancelled : nullptr;
-        layOutProcedural(ChartPacker::defaultPadding);
         auto atlas = SourceUvAtlasBuilder::build(filtered, legacy, atlasOptions);
         if (m_maximumMipLevels > 1) {
-            // Color and material maps always exist here. Only some documents have a normal map.
-            size_t smallestMap = std::min(m_options.legacy.color_size, m_options.legacy.material_size);
-            if (atlas.legacyChart)
-                smallestMap = std::min(smallestMap, TextureBaker::smallestMapSize(procedural, proceduralAtlas, m_legacy->resolvedInputs(snapshot), proceduralOptions));
-            const auto spacing = mipChartSpacing(filtered, legacy, atlasOptions, atlas, proceduralAtlas.layouts, smallestMap, m_maximumMipLevels - 1);
+            const auto spacing = textureLevelSpacing(filtered, legacy, atlasOptions, atlas, proceduralAtlas.layouts, smallestMap, m_maximumMipLevels - 1);
             if (spacing.procedural > ChartPacker::defaultPadding)
                 layOutProcedural(spacing.procedural);
             if (spacing.atlas > ChartPacker::defaultPadding || spacing.procedural > ChartPacker::defaultPadding) {
@@ -474,7 +418,7 @@ namespace native {
             }
         }
         if (!procedural.triangles.empty()) {
-            if (std::any_of(proceduralAtlas.triangleUvKnown.begin(), proceduralAtlas.triangleUvKnown.end(), [](uint8_t known) { return known != 0; })) {
+            if (hasProceduralCharts) {
                 legacyBake = TextureBaker::bake(procedural, proceduralAtlas, m_legacy->resolvedInputs(snapshot), proceduralOptions);
                 inputs.legacy.color = borrowed(legacyBake->color);
                 if (legacyBake->normal)

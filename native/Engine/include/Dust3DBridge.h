@@ -820,6 +820,30 @@ size_t dust3d_baked_mesh_tangent_count(const Dust3DBakedMesh* mesh);
  */
 size_t dust3d_baked_mesh_payload_bytes(const Dust3DBakedMesh* mesh);
 
+/** Opt-in smaller texture levels. Initialize both struct sizes.
+ * maximum_levels includes the base; zero selects 14, and values above 14 fail.
+ */
+typedef struct Dust3DBakeMipOptions {
+    size_t struct_size;
+    Dust3DBakeOptions bake;
+    size_t maximum_levels;
+} Dust3DBakeMipOptions;
+
+/** Like baked_mesh_load, with owned smaller levels whose charts stay isolated.
+ * Charts are spaced wider than in a base-only bake, so UVs differ between the two.
+ * The bake quota and payload_bytes include every level. Each map that exists has
+ * the same number of levels. There may be fewer than requested, or only the base.
+ * Errors use the same status mapping. Destroy with baked_mesh_destroy.
+ */
+Dust3DBakedMesh* dust3d_baked_mesh_load_with_mips(const uint8_t* bytes, size_t size, const Dust3DBakeMipOptions* options, Dust3DError* error);
+/** Clamp atlas sampling to this level; zero for base-only owners and NULL. */
+double dust3d_baked_mesh_maximum_sampling_lod(const Dust3DBakedMesh* mesh);
+/** Number of retained levels, including base; zero for absent/invalid maps or NULL. */
+size_t dust3d_baked_mesh_texture_level_count(const Dust3DBakedMesh* mesh, uint32_t map);
+/** Borrowed RGBA view valid until owner destruction; level zero aliases texture().
+ * Returns an empty view for NULL, absent maps, or an out-of-range level. */
+Dust3DTextureView dust3d_baked_mesh_texture_level(const Dust3DBakedMesh* mesh, uint32_t map, size_t level);
+
 /** Independently owned source-aware bake; destroy with its matching function. */
 typedef struct Dust3DSourceBakedMesh Dust3DSourceBakedMesh;
 /** Caller-decoded sRGB straight RGBA8 for one exact material model_id.

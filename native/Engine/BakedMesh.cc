@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "BakedMesh.h"
 #include "GenerationPipeline.h"
+#include "TextureLevelSpacing.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <dust3d/uv/source_texture_baker.h>
 #include <limits>
 #include <locale>
 #include <sstream>
@@ -105,9 +107,12 @@ namespace native {
         }
     }
 
-    BakedMeshData::BakedMeshData(const Dust3DBakeOptions& options, const size_t* premultipliedIndices, size_t premultipliedCount)
+    BakedMeshData::BakedMeshData(const Dust3DBakeOptions& options, const size_t* premultipliedIndices, size_t premultipliedCount, size_t maximumLevels)
         : m_options(options)
+        , m_maximumLevels(maximumLevels)
     {
+        if (maximumLevels < 1 || maximumLevels > 14)
+            invalid("Bake mip level limit must be in 1..14.");
         if (options.struct_size != sizeof(options))
             invalid("Baking requires correctly sized options.");
         if (options.maximum_uv_payload_bytes > maximumBytes || options.maximum_bake_payload_bytes > maximumBytes)
@@ -248,6 +253,25 @@ namespace native {
         (void)resolvedInputs(snapshot);
     }
 
+    TextureBakeOptions BakedMeshData::bakeOptions() const
+    {
+        TextureBakeOptions options;
+        options.colorSize = m_options.color_size;
+        options.normalSize = m_options.normal_size;
+        options.materialSize = m_options.material_size;
+        options.maximumSpatialGridEntries = m_options.maximum_spatial_grid_entries;
+        options.cancellation = cancellation() ? &cancellation()->cancelled : nullptr;
+        return options;
+    }
+
+    float BakedMeshData::chartSpacing(const Object& object, const Snapshot& snapshot, const UvAtlas& unspaced) const
+    {
+        if (m_maximumLevels <= 1)
+            return ChartPacker::defaultPadding;
+        const auto smallestMap = TextureBaker::smallestMapSize(object, unspaced, resolvedInputs(snapshot), bakeOptions());
+        return textureLevelSpacing(unspaced.layouts, smallestMap, m_maximumLevels - 1);
+    }
+
     void BakedMeshData::prepare(const Object& object, const Snapshot& snapshot, const UvAtlas& atlas)
     {
         checkCancellation(cancellation());
@@ -261,17 +285,27 @@ namespace native {
         if (object.triangles.size() > maximumBytes / sizeof(TextureTangent))
             limit("The temporary baker tangent payload exceeds its independent ceiling.");
         const auto temporaryTangents = object.triangles.size() * sizeof(TextureTangent);
-        TextureBakeOptions options;
-        options.colorSize = m_options.color_size;
-        options.normalSize = m_options.normal_size;
-        options.materialSize = m_options.material_size;
-        options.maximumSpatialGridEntries = m_options.maximum_spatial_grid_entries;
+        auto options = bakeOptions();
         options.maximumPayloadBytes = std::min(maximumBytes, quota - tangentBytes + temporaryTangents);
-        options.cancellation = cancellation() ? &cancellation()->cancelled : nullptr;
         auto result = TextureBaker::bake(object, atlas, resolvedInputs(snapshot), options);
         const auto pixelBytes = result.payloadBytes - temporaryTangents;
         if (pixelBytes > quota - tangentBytes)
             limit("The final baked map/tangent payload exceeds its configured budget.");
+        size_t levelBytes = 0;
+        if (const auto available = quota - tangentBytes - pixelBytes; m_maximumLevels > 1) {
+            SourceTextureBakeOptions levelOptions;
+            // The portable quota also counts level records, which this owner's pixel quota leaves out.
+            levelOptions.maximumPayloadBytes = std::min(maximumBytes, available + levels.size() * m_maximumLevels * sizeof(TextureImage));
+            levelOptions.cancellation = options.cancellation;
+            auto built = SourceTextureBaker::buildLevels(atlas, result, levelOptions, m_maximumLevels);
+            maximumSamplingLod = built.maximumSamplingLod;
+            levels = { std::move(built.color), std::move(built.normal), std::move(built.metallic), std::move(built.roughness), std::move(built.emissive) };
+            for (const auto& map : levels)
+                for (const auto& image : map)
+                    levelBytes += image.pixels.size();
+            if (levelBytes > available)
+                limit("The smaller texture levels exceed the configured bake budget.");
+        }
         tangents.reserve(m_originalIndices.size());
         for (const auto index : m_originalIndices) {
             checkCancellation(cancellation());
@@ -290,7 +324,7 @@ namespace native {
         maps[2] = std::move(result.metallic);
         maps[3] = std::move(result.roughness);
         maps[4] = std::move(result.emissive);
-        payloadBytes = pixelBytes + tangentBytes;
+        payloadBytes = pixelBytes + levelBytes + tangentBytes;
         // Generated triangle ordinals and caller pixel views are call-local workspace.
         std::vector<size_t>().swap(m_originalIndices);
         m_pixels.clear();
@@ -300,7 +334,7 @@ namespace native {
 }
 }
 
-Dust3DBakedMesh* dust3d_baked_mesh_load(const uint8_t* bytes, size_t size, const Dust3DBakeOptions* options, Dust3DError* error)
+static Dust3DBakedMesh* loadBakedMesh(const uint8_t* bytes, size_t size, const Dust3DBakeOptions* options, size_t maximumLevels, Dust3DError* error)
 {
     using namespace dust3d::native;
     setError(error, DUST3D_STATUS_OK, "");
@@ -310,7 +344,7 @@ Dust3DBakedMesh* dust3d_baked_mesh_load(const uint8_t* bytes, size_t size, const
         if (options->struct_size != sizeof(Dust3DBakeOptions))
             throw DocumentError(DUST3D_STATUS_INVALID_DOCUMENT, "Baking requires correctly sized options.");
         auto owner = std::make_unique<Dust3DBakedMesh>();
-        owner->data = std::make_unique<BakedMeshData>(*options);
+        owner->data = std::make_unique<BakedMeshData>(*options, nullptr, 0, maximumLevels);
         std::lock_guard<std::mutex> lock(engineMutex());
         checkCancellation(options->cancellation);
         std::string warning;
@@ -347,6 +381,18 @@ Dust3DBakedMesh* dust3d_baked_mesh_load(const uint8_t* bytes, size_t size, const
     }
     return nullptr;
 }
+Dust3DBakedMesh* dust3d_baked_mesh_load(const uint8_t* bytes, size_t size, const Dust3DBakeOptions* options, Dust3DError* error)
+{
+    return loadBakedMesh(bytes, size, options, 1, error);
+}
+Dust3DBakedMesh* dust3d_baked_mesh_load_with_mips(const uint8_t* bytes, size_t size, const Dust3DBakeMipOptions* options, Dust3DError* error)
+{
+    if (!options || options->struct_size != sizeof(*options)) {
+        dust3d::native::setError(error, DUST3D_STATUS_INVALID_DOCUMENT, "Mip baking requires correctly sized options.");
+        return nullptr;
+    }
+    return loadBakedMesh(bytes, size, &options->bake, options->maximum_levels ? options->maximum_levels : 14, error);
+}
 void dust3d_baked_mesh_destroy(Dust3DBakedMesh* mesh) { delete mesh; }
 const Dust3DUvMesh* dust3d_baked_mesh_uvs(const Dust3DBakedMesh* mesh) { return mesh ? mesh->uvs.get() : nullptr; }
 Dust3DTextureView dust3d_baked_mesh_texture(const Dust3DBakedMesh* mesh, uint32_t map)
@@ -360,3 +406,17 @@ Dust3DTextureView dust3d_baked_mesh_texture(const Dust3DBakedMesh* mesh, uint32_
 const Dust3DTextureTangent* dust3d_baked_mesh_tangents(const Dust3DBakedMesh* mesh) { return mesh && !mesh->data->tangents.empty() ? mesh->data->tangents.data() : nullptr; }
 size_t dust3d_baked_mesh_tangent_count(const Dust3DBakedMesh* mesh) { return mesh ? mesh->data->tangents.size() : 0; }
 size_t dust3d_baked_mesh_payload_bytes(const Dust3DBakedMesh* mesh) { return mesh ? mesh->data->payloadBytes : 0; }
+double dust3d_baked_mesh_maximum_sampling_lod(const Dust3DBakedMesh* mesh) { return mesh ? mesh->data->maximumSamplingLod : 0; }
+size_t dust3d_baked_mesh_texture_level_count(const Dust3DBakedMesh* mesh, uint32_t map)
+{
+    return mesh && map < mesh->data->maps.size() && mesh->data->maps[map] ? 1 + mesh->data->levels[map].size() : 0;
+}
+Dust3DTextureView dust3d_baked_mesh_texture_level(const Dust3DBakedMesh* mesh, uint32_t map, size_t level)
+{
+    if (level >= dust3d_baked_mesh_texture_level_count(mesh, map))
+        return {};
+    if (!level)
+        return dust3d_baked_mesh_texture(mesh, map);
+    const auto& image = mesh->data->levels[map][level - 1];
+    return { image.width, image.height, image.width * 4, image.pixels.size(), image.pixels.data() };
+}
