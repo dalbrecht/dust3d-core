@@ -185,7 +185,7 @@ let package = Package(
                 "FbxAnimationMath.cc",
                 "RigTransformValidation.cc", "RigTemplateMesh.cc", "RigTemplateBridge.cc", "RigFinalData.cc",
                 "GeneratedRigInput.cc", "FinalRigGeneration.cc", "GeneratedRigBridge.cc",
-                "SourceBakedMesh.cc", "ImportedSurface.cc", "ImportedAssets.cc", "ImportedModels.cc", "GlbReader.cc",
+                "SourceBakedMesh.cc", "TextureLevelSpacing.cc", "ImportedSurface.cc", "ImportedAssets.cc", "ImportedModels.cc", "GlbReader.cc",
                 "GlbScene.cc",
                 "BakedMesh.cc",
                 "Cancellation.cc",

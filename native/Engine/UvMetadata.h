@@ -4,6 +4,7 @@
 
 #include "EngineInternal.h"
 #include <dust3d/uv/uv_atlas_builder.h>
+#include <functional>
 
 namespace dust3d {
 namespace native {
@@ -14,7 +15,9 @@ namespace native {
     class UvMetadata {
     public:
         UvMetadata(const Snapshot& original, size_t maximumBytes);
-        void prepare(const Object& object, const Snapshot& generated, const std::map<Uuid, UvAtlasImage>& images, size_t textureSize);
+        /// Choose spacing may ask for more room around the charts after seeing the default layout.
+        void prepare(const Object& object, const Snapshot& generated, const std::map<Uuid, UvAtlasImage>& images, size_t textureSize,
+            const std::function<float(const UvAtlas&)>& chooseSpacing = {});
         void appendTriangle(size_t originalIndex);
         const std::vector<Dust3DUvTriangle>& triangles() const { return m_triangles; }
         const std::vector<Dust3DUvChart>& charts() const { return m_charts; }

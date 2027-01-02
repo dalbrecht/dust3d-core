@@ -290,6 +290,53 @@ void failuresKeepTheirCause(const Bytes& bytes)
     dust3d_cancellation_token_cancel(token.get());
     rejects(bytes, settings, DUST3D_STATUS_CANCELLED, "Cancellation must stop the export");
 }
+
+/// Small imported triangles next to a large part must stay at least a texel wide at any density.
+void smallModelSurvivesHighDensity(const Bytes& archive)
+{
+    Document document(archive);
+    document.addSphere(1, "#ffff0000");
+    for (auto& [id, node] : document.snapshot.nodes)
+        if (id.rfind("{00000002", 0) == 0)
+            node["radius"] = "400";
+    Settings settings;
+    settings.options.bake.legacy.atlas_texture_size = 4096;
+    const auto baked = referenceBake(document.archive(), settings);
+    size_t imported = 0;
+    for (size_t index = 0; index < dust3d_source_baked_mesh_triangle_count(baked.get()); ++index)
+        imported += dust3d_source_baked_mesh_triangles(baked.get())[index].model_index != SIZE_MAX;
+    require(imported > 0, "The imported model must keep its triangles");
+}
+
+/// Parts sit in a scaled region beside the imported charts, so they need more spacing than a plain document.
+void mixedDocumentKeepsLevels(const Bytes& archive)
+{
+    Document document(archive);
+    document.addSphere(1, "#ffff0000");
+    document.addSphere(2, "#ff0000ff");
+    const auto bytes = document.archive();
+    Settings settings;
+    Dust3DSourceBakeMipOptions options {};
+    options.struct_size = sizeof(options);
+    options.source = settings.options.bake;
+    options.source.legacy.color_size = 512;
+    options.maximum_levels = 3;
+    Dust3DError error {};
+    Bake baked(dust3d_source_baked_mesh_load_with_mips(bytes.data(), bytes.size(), &options, &error), dust3d_source_baked_mesh_destroy);
+    require(bool(baked), error.message);
+    const auto lod = dust3d_source_baked_mesh_maximum_sampling_lod(baked.get());
+    require(lod >= 1, "A mixed document with several parts must keep smaller levels");
+    // The smallest level still shows each part in its own color.
+    const auto level = dust3d_source_baked_mesh_texture_level(baked.get(), DUST3D_TEXTURE_COLOR, static_cast<size_t>(lod));
+    size_t red = 0, blue = 0;
+    for (size_t index = 0; index < level.byte_count; index += 4) {
+        const auto* pixel = level.pixels + index;
+        red += pixel[0] == 255 && !pixel[1] && !pixel[2];
+        blue += !pixel[0] && !pixel[1] && pixel[2] == 255;
+        require(!(pixel[0] && pixel[2] && !pixel[1]), "Neighboring parts must not blend");
+    }
+    require(red && blue, "Both parts must remain at the smallest level");
+}
 }
 
 int main(int argc, char** argv)
@@ -302,6 +349,8 @@ int main(int argc, char** argv)
         collapsedTriangleAddsNoMaterial(bytes);
         fbxCarriesTheSameMaps(bytes);
         failuresKeepTheirCause(bytes);
+        smallModelSurvivesHighDensity(bytes);
+        mixedDocumentKeepsLevels(bytes);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

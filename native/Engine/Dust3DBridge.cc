@@ -195,7 +195,9 @@ namespace native {
             if (!generated)
                 throw DocumentError(DUST3D_STATUS_GENERATION_FAILED, "The generator returned no UV material snapshot.");
             if (uvs)
-                uvs->prepare(*object, *generated, images, textureSize);
+                uvs->prepare(*object, *generated, images, textureSize, [&](const UvAtlas& atlas) {
+                    return baked ? baked->chartSpacing(*object, *generated, atlas) : ChartPacker::defaultPadding;
+                });
         }
         PreparedExports prepared;
         std::vector<size_t> sourceOriginals;
