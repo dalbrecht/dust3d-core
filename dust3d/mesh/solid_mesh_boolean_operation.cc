@@ -831,9 +831,22 @@ bool SolidMeshBooleanOperation::combineClippedFaces(bool convex, double boundary
         return false;
     for (auto& point : vertices)
         point = origin + point * scale;
-    m_newVertices = std::move(vertices);
-    m_capTriangles = std::move(triangles);
-    m_capSources = std::move(sources);
+    // Results that are already closed keep their original faces and vertices.
+    if (!m_closedModes[0] && !m_closedModes[1] && !m_closedModes[2])
+        m_newVertices.clear();
+    const size_t offset = m_newVertices.size();
+    m_newVertices.insert(m_newVertices.end(), vertices.begin(), vertices.end());
+    for (size_t mode = 0; mode < triangles.size(); ++mode) {
+        if (m_closedModes[mode])
+            continue;
+        for (auto& triangle : triangles[mode]) {
+            for (auto& index : triangle)
+                index += offset;
+        }
+        m_usesCaps[mode] = true;
+        m_capTriangles[mode] = std::move(triangles[mode]);
+        m_capSources[mode] = std::move(sources[mode]);
+    }
     return true;
 }
 
@@ -1023,14 +1036,14 @@ bool SolidMeshBooleanOperation::combine()
     if (!firstEdges.empty()) {
         std::vector<std::vector<size_t>> triangles;
         fetchUnion(triangles);
-        bool valid = MeshState::isWatertight(triangles);
+        m_closedModes[0] = MeshState::isWatertight(triangles);
         triangles.clear();
         fetchDiff(triangles);
-        valid = valid && MeshState::isWatertight(triangles);
+        m_closedModes[1] = MeshState::isWatertight(triangles);
         triangles.clear();
         fetchIntersect(triangles);
-        valid = valid && MeshState::isWatertight(triangles);
-        if (!valid) {
+        m_closedModes[2] = MeshState::isWatertight(triangles);
+        if (!m_closedModes[0] || !m_closedModes[1] || !m_closedModes[2]) {
             // Generated solid operands can carry float-scale offsets at a shared seam.
             // Keep thin-wall geometry on the precise path and require closed clipped results.
             if (m_preserveThinWalls || !combineClippedFaces(false, floatBoundaryTolerance))
@@ -1071,7 +1084,7 @@ void SolidMeshBooleanOperation::decideGroupSide(const std::vector<std::vector<si
 void SolidMeshBooleanOperation::fetchUnion(std::vector<std::vector<size_t>>& resultTriangles,
     std::vector<TriangleSource>* sources)
 {
-    if (!m_capTriangles[0].empty()) {
+    if (m_usesCaps[0]) {
         const auto& triangles = m_capTriangles[0];
         resultTriangles.insert(resultTriangles.end(), triangles.begin(), triangles.end());
         if (sources) {
@@ -1104,7 +1117,7 @@ void SolidMeshBooleanOperation::fetchUnion(std::vector<std::vector<size_t>>& res
 void SolidMeshBooleanOperation::fetchDiff(std::vector<std::vector<size_t>>& resultTriangles,
     std::vector<TriangleSource>* sources)
 {
-    if (!m_capTriangles[0].empty()) {
+    if (m_usesCaps[1]) {
         const auto& triangles = m_capTriangles[1];
         resultTriangles.insert(resultTriangles.end(), triangles.begin(), triangles.end());
         if (sources) {
@@ -1141,7 +1154,7 @@ void SolidMeshBooleanOperation::fetchDiff(std::vector<std::vector<size_t>>& resu
 void SolidMeshBooleanOperation::fetchIntersect(std::vector<std::vector<size_t>>& resultTriangles,
     std::vector<TriangleSource>* sources)
 {
-    if (!m_capTriangles[0].empty()) {
+    if (m_usesCaps[2]) {
         const auto& triangles = m_capTriangles[2];
         resultTriangles.insert(resultTriangles.end(), triangles.begin(), triangles.end());
         if (sources) {
