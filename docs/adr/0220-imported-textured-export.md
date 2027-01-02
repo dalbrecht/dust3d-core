@@ -16,7 +16,8 @@ neighbor, as in ADR 0218.
 In GLB, imported alpha mode, cutoff and side settings survive. Triangles that differ in them get their own
 material and primitive. All primitives share one set of corner attributes and one set of maps. A procedural triangle
 blends only when its own color is translucent, so one imported cutout does not change the rest of the model. A document
-with one policy still writes one primitive without indices.
+with one policy still writes one primitive without indices. A triangle that collapses in the preview has no visible area
+and shares a neighbor's material.
 
 The atlas packs a chart for each imported triangle, and ordinary mipmaps would blend neighboring charts. The GLB sampler
 therefore filters linearly without mipmaps. FBX has no such setting, so an importer that builds mipmaps can show seams

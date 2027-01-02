@@ -224,6 +224,25 @@ void mixedDocumentSeparatesMaterials(const Bytes& bytes)
     require(asset.model.faces.size() == total / 3, "Every primitive must import again");
 }
 
+void collapsedTriangleAddsNoMaterial(const Bytes& bytes)
+{
+    // One node flattens the model, so one of its four translucent triangles becomes a line.
+    Document document(bytes);
+    document.snapshot.edges.clear();
+    document.snapshot.nodes.erase(std::prev(document.snapshot.nodes.end()));
+    const auto archive = document.archive();
+    const Settings settings;
+    Dust3DError error {};
+    const auto output = exportGlb(archive, settings, error);
+    require(bool(output), std::string("Flattened GLB export failed: ") + error.message);
+    require(dust3d_source_baked_mesh_triangle_count(referenceBake(archive, settings).get()) == 3, "The preview must drop the collapsed triangle");
+    const Parsed file(output.get());
+    const auto position = file.primitives().at(0).at("attributes").at("POSITION").get<size_t>();
+    require(file.json.at("accessors").at(position).at("count") == 12, "The export keeps every original triangle");
+    require(file.json.at("materials").size() == 1 && file.json.at("materials").at(0).at("alphaMode") == "MASK",
+        "A collapsed triangle must share the model's material");
+}
+
 void fbxCarriesTheSameMaps(const Bytes& bytes)
 {
     const Settings settings;
@@ -280,6 +299,7 @@ int main(int argc, char** argv)
         const auto bytes = read(std::string(argv[1]) + "/ImportedSurface.ds3");
         importedModelKeepsItsSurface(bytes);
         mixedDocumentSeparatesMaterials(bytes);
+        collapsedTriangleAddsNoMaterial(bytes);
         fbxCarriesTheSameMaps(bytes);
         failuresKeepTheirCause(bytes);
     } catch (const std::exception& error) {

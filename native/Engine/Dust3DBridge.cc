@@ -92,13 +92,16 @@ namespace native {
             return result;
         }
         /// Keep each imported model's alpha and side settings. Other triangles blend only when their
-        /// own authored color is translucent.
+        /// own authored color is translucent. Triangles that collapse in the float preview have no record
+        /// and no visible area, so they share a neighbor's material instead of adding one.
         void assignSourceMaterials(const Object& object, const std::vector<size_t>& originals, const SourceBakedData& bake, GlbTextures& textures)
         {
             std::vector<SourceTexturePolicy> policies(object.triangles.size());
             std::vector<uint8_t> isModel(object.triangles.size());
+            std::vector<uint8_t> hasRecord(object.triangles.size());
             for (size_t index = 0; index < originals.size(); ++index) {
                 const auto& record = bake.triangles[index];
+                hasRecord[originals[index]] = 1;
                 if (record.model_index == SIZE_MAX || !record.policy_known)
                     continue;
                 isModel[originals[index]] = 1;
@@ -112,6 +115,11 @@ namespace native {
             std::map<std::tuple<SourceTextureAlphaMode, double, bool>, uint32_t> known;
             textures.triangleMaterials.reserve(object.triangles.size());
             for (size_t face = 0; face < object.triangles.size(); ++face) {
+                if (!hasRecord[face]) {
+                    // The first recorded triangle always creates material zero.
+                    textures.triangleMaterials.push_back(face ? textures.triangleMaterials.back() : 0);
+                    continue;
+                }
                 auto& policy = policies[face];
                 for (size_t corner = 0; !isModel[face] && corner < 3; ++corner) {
                     if (sourceCornerColor(object, face, corner).alpha() < 1)
