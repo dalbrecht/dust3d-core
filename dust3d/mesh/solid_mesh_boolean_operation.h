@@ -57,13 +57,18 @@ public:
         std::vector<TriangleSource>* sources = nullptr);
 
     const std::vector<Vector3>& resultVertices();
-    bool usedConvexCaps() const { return !m_capTriangles[0].empty(); }
+    /// True when the union or difference was rebuilt from clipped faces, which already share every seam vertex.
+    bool usedClippedUnion() const { return m_usesCaps[0]; }
+    bool usedClippedDiff() const { return m_usesCaps[1]; }
 
 private:
     const SolidMesh* m_firstMesh = nullptr;
     const SolidMesh* m_secondMesh = nullptr;
     bool m_preserveThinWalls = false;
     bool m_hasCoplanarContact = false;
+    // Union, difference and intersection, in this order.
+    std::array<bool, 3> m_closedModes {};
+    std::array<bool, 3> m_usesCaps {};
     std::array<std::vector<std::vector<size_t>>, 3> m_capTriangles;
     std::array<std::vector<TriangleSource>, 3> m_capSources;
     bool combineClippedFaces(bool convex, double boundaryTolerance);

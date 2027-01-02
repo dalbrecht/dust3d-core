@@ -139,7 +139,7 @@ void verifyTriangleOwnership(const Box& first, const Box& second,
 }
 
 void verifyVolume(const std::vector<dust3d::Vector3>& vertices,
-    const std::vector<std::vector<size_t>>& triangles, double expected)
+    const std::vector<std::vector<size_t>>& triangles, double expected, double tolerance = 1e-9)
 {
     if (triangles.empty() || !dust3d::MeshState::isWatertight(triangles))
         throw std::runtime_error("Boolean result must be watertight");
@@ -150,7 +150,7 @@ void verifyVolume(const std::vector<dust3d::Vector3>& vertices,
         const auto& c = vertices.at(triangle.at(2));
         volume += dust3d::Vector3::dotProduct(a, dust3d::Vector3::crossProduct(b, c)) / 6;
     }
-    if (std::abs(volume - expected) > 1e-9)
+    if (std::abs(volume - expected) > tolerance)
         throw std::runtime_error("Boolean result lost or double-counted volume");
 }
 
@@ -288,6 +288,39 @@ void verifyTiltedConcavePrisms()
         }
         verifyOverlappingSolids(first, second, 3, 3, 43.0 / 25.0);
     }
+}
+
+void verifyClosedUnionSurvivesOpenDifference()
+{
+    // The second box misses the first one's bottom face by less than a float step.
+    const auto first = box(0, 0, 1);
+    auto second = first;
+    for (auto& vertex : second.vertices)
+        vertex += dust3d::Vector3(0.25, 0.5, -1e-8);
+    dust3d::SolidMesh firstMesh;
+    dust3d::SolidMesh secondMesh;
+    firstMesh.setVertices(&first.vertices);
+    firstMesh.setTriangles(&first.triangles);
+    firstMesh.prepare();
+    secondMesh.setVertices(&second.vertices);
+    secondMesh.setTriangles(&second.triangles);
+    secondMesh.prepare();
+    dust3d::SolidMeshBooleanOperation operation(&firstMesh, &secondMesh);
+    if (!operation.combine())
+        throw std::runtime_error("Nearly coplanar solids must generate Boolean results");
+    if (operation.usedClippedUnion() || !operation.usedClippedDiff())
+        throw std::runtime_error("Only the open difference may be rebuilt");
+    std::vector<std::vector<size_t>> combined;
+    std::vector<dust3d::SolidMeshBooleanOperation::TriangleSource> combinedSources;
+    operation.fetchUnion(combined, &combinedSources);
+    if (combined.size() != 44 || combinedSources.size() != combined.size())
+        throw std::runtime_error("A closed union must keep its original faces");
+    std::vector<std::vector<size_t>> difference;
+    operation.fetchDiff(difference);
+    // Welding may move the nearly coplanar corners by the gap between the faces.
+    const double overlap = 0.75 * 0.5 * (1 - 1e-8);
+    verifyVolume(operation.resultVertices(), combined, 2 - overlap, 1e-7);
+    verifyVolume(operation.resultVertices(), difference, 1 - overlap, 1e-7);
 }
 
 void verifyBooleanTriangleOwnership(int mode)
@@ -567,6 +600,7 @@ int main()
                 verifyConcavePrisms(offset, oblique);
         }
         verifyTiltedConcavePrisms();
+        verifyClosedUnionSurvivesOpenDifference();
         return failed ? 1 : 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

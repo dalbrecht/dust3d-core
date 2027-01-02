@@ -79,7 +79,7 @@ MeshCombiner::Mesh* MeshCombiner::combine(const Mesh& firstMesh, const Mesh& sec
     if (!booleanOperation.combine())
         return nullptr;
     if (alreadyConforming)
-        *alreadyConforming = booleanOperation.usedConvexCaps();
+        *alreadyConforming = Method::Diff == method ? booleanOperation.usedClippedDiff() : booleanOperation.usedClippedUnion();
 
     std::map<PositionKey, std::pair<Source, size_t>> verticesSourceMap;
 
