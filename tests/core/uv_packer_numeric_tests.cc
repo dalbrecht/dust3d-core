@@ -95,6 +95,43 @@ void checkedChartConversions()
         require(!packer.tryPack(8192), "Invalid chart height must reject before rectangle packing");
     }
 }
+
+void chartSpacingIsAdjustable()
+{
+    dust3d::ChartPacker packer;
+    const std::vector<std::pair<float, float>> sizes(4, { 100, 100 });
+    // Smallest distance between two of the packed charts along the axis that separates them.
+    const auto distance = [](const auto& charts) {
+        double smallest = 1;
+        for (size_t first = 0; first < charts.size(); ++first)
+            for (size_t second = first + 1; second < charts.size(); ++second) {
+                const auto gap = [](double start, double length, double otherStart, double otherLength) {
+                    return std::max(start, otherStart) - std::min(start + length, otherStart + otherLength);
+                };
+                const auto& [x, y, width, height, flipped] = charts[first];
+                const auto& [otherX, otherY, otherWidth, otherHeight, otherFlipped] = charts[second];
+                (void)flipped, (void)otherFlipped;
+                smallest = std::min(smallest, std::max(gap(x, width, otherX, otherWidth), gap(y, height, otherY, otherHeight)));
+            }
+        return smallest;
+    };
+    packer.setCharts(sizes);
+    packer.pack();
+    require(packer.getResult().size() == sizes.size() && distance(packer.getResult()) < 0.03, "Default spacing stays narrow");
+    require(packer.setPadding(0.03f) && packer.getResult().empty(), "New spacing must clear the old layout");
+    for (float invalid : { 0.0f, -1.0f, 0.004f, 0.126f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+        require(!packer.setPadding(invalid), "Spacing outside the supported range must be refused");
+    packer.pack();
+    require(packer.getResult().size() == sizes.size() && distance(packer.getResult()) >= 0.0599, "Refused spacing must leave the valid one in use on both sides of every gap");
+
+    dust3d::UvMapPacker maps;
+    require(!maps.setChartPadding(0.5f) && maps.setChartPadding(0.03f), "The map packer shares the supported range");
+    dust3d::UvMapPacker::Part part;
+    part.width = part.height = 100;
+    maps.addPart(part);
+    maps.pack();
+    require(maps.packedLayouts().front().left >= 0.0299, "The map packer must use its spacing");
+}
 }
 
 int main()
@@ -103,6 +140,7 @@ int main()
         wideAreasAndScores();
         checkedChartConversions();
         packedCornersStayInsideTheirIsland();
+        chartSpacingIsAdjustable();
         invalidRectangleInputs();
         std::cout << "UV packer numeric contracts passed\n";
         return 0;

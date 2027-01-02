@@ -28,6 +28,7 @@
 #include <dust3d/base/position_key.h>
 #include <dust3d/base/uuid.h>
 #include <dust3d/base/vector2.h>
+#include <dust3d/uv/chart_packer.h>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -62,6 +63,9 @@ public:
     };
 
     UvMapPacker();
+    /// Space around each chart; same range and failure contract as ChartPacker::setPadding.
+    /// Call before pack(): an earlier layout is not moved.
+    bool setChartPadding(float fraction);
     void addPart(const Part& part);
     void addSeams(const std::vector<std::pair<std::set<std::array<PositionKey, 3>>, std::set<std::array<PositionKey, 3>>>>& seamTriangleUvs);
     void pack();
@@ -73,6 +77,7 @@ private:
     std::vector<Layout> m_packedLayouts;
     std::vector<std::pair<std::set<std::array<PositionKey, 3>>, std::set<std::array<PositionKey, 3>>>> m_seams;
     double m_packedTextureSize = 0.0;
+    float m_chartPadding = ChartPacker::defaultPadding;
 
     void resolveSeamUvs();
 };

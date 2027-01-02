@@ -31,6 +31,13 @@ namespace dust3d {
 
 class ChartPacker {
 public:
+    /// Inherited space kept free on each side of a chart, as a fraction of the atlas size.
+    static constexpr float defaultPadding = 0.005f;
+    static constexpr float maximumPadding = 0.125f;
+    /// Keep more space around each chart, so smaller texture levels do not mix neighbors.
+    /// Values outside [defaultPadding, maximumPadding], including NaN, return false and change nothing.
+    /// A valid value clears earlier results. Wider spacing lowers how much of the atlas charts can use.
+    bool setPadding(float fraction);
     void setCharts(const std::vector<std::pair<float, float>>& chartSizes);
     const std::vector<std::tuple<float, float, float, float, bool>>& getResult();
     float pack();
@@ -49,7 +56,7 @@ private:
     float m_floatToIntFactor = 10000;
     size_t m_tryNum = 0;
     float m_textureSizeFactor = 1.0;
-    float m_paddingSize = 0.005;
+    float m_paddingSize = defaultPadding;
     size_t m_maxTryNum = 100;
 };
 

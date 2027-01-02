@@ -30,6 +30,14 @@ UvMapPacker::UvMapPacker()
 {
 }
 
+bool UvMapPacker::setChartPadding(float fraction)
+{
+    if (!ChartPacker().setPadding(fraction))
+        return false;
+    m_chartPadding = fraction;
+    return true;
+}
+
 void UvMapPacker::addPart(const Part& part)
 {
     m_partTriangleUvs.push_back(part);
@@ -124,6 +132,7 @@ void UvMapPacker::pack()
     }
 
     ChartPacker chartPacker;
+    chartPacker.setPadding(m_chartPadding);
     chartPacker.setCharts(chartSizes);
     m_packedTextureSize = chartPacker.pack();
     const auto& packedResult = chartPacker.getResult();

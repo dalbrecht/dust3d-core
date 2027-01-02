@@ -200,6 +200,7 @@ namespace {
         }
         const double scale = totalArea > 0 ? options.textureSize / std::sqrt(totalArea) : 1;
         UvMapPacker packer;
+        packer.setChartPadding(options.chartPadding);
         size_t layoutOrdinal = 0;
         if (!object.proceduralGradientOrder.empty()) {
             std::map<Uuid, size_t> seamRanks;
@@ -275,6 +276,8 @@ UvAtlas UvAtlasBuilder::build(const Object& object, const std::map<Uuid, UvAtlas
     constexpr size_t maximumPayload = 256 * 1024 * 1024;
     if (options.textureSize == 0 || options.textureSize > 8192)
         throw UvAtlasError(UvAtlasErrorCode::invalidInput, "UV texture scale must be from 1 to 8192.");
+    if (!ChartPacker().setPadding(options.chartPadding))
+        throw UvAtlasError(UvAtlasErrorCode::invalidInput, "UV chart padding is outside its supported range.");
     if (options.maximumPayloadBytes > maximumPayload)
         throw UvAtlasError(UvAtlasErrorCode::limitExceeded, "The UV atlas output budget exceeds 256 MiB.");
     OutputBudget budget(options.maximumPayloadBytes == 0 ? defaultPayload : options.maximumPayloadBytes);
@@ -284,6 +287,7 @@ UvAtlas UvAtlasBuilder::build(const Object& object, const std::map<Uuid, UvAtlas
         return buildIndexed(object, components, options, budget);
     UvAtlas result;
     UvMapPacker packer;
+    packer.setChartPadding(options.chartPadding);
     size_t layoutCount = 0;
     auto addPart = [&](const UvMapPacker::Part& part) {
         budget.add(1, sizeof(UvMapPacker::Layout));
