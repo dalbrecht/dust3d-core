@@ -8,6 +8,8 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <vector>
 using namespace dust3d;
 using namespace dust3d::native;
 namespace {
@@ -60,6 +62,19 @@ int main(int argc, char** argv)
         auto source = fixture();
         const auto first = encodeFbxMeshScene(source);
         const auto second = encodeFbxMeshScene(source);
+        // Walk the top-level records by their stored end offsets, after the 27-byte header.
+        std::vector<std::string> sections;
+        for (size_t offset = 27;;) {
+            const auto& bytes = first.bytes();
+            const size_t end = bytes.at(offset) | bytes.at(offset + 1) << 8 | bytes.at(offset + 2) << 16 | size_t(bytes.at(offset + 3)) << 24;
+            if (!end)
+                break;
+            const auto name = bytes.begin() + offset + 13;
+            sections.emplace_back(name, name + bytes.at(offset + 12));
+            offset = end;
+        }
+        require(sections == std::vector<std::string> { "FBXHeaderExtension", "FileId", "CreationTime", "Creator", "GlobalSettings", "Documents", "References", "Definitions", "Objects", "Connections", "Takes" },
+            "FBX scene must hold every standard section in order");
         FbxPropertyBlock expectedIndices;
         expectedIndices.appendInt32Array({ 0, 1, -3, 0, 3, -2 });
         require(std::search(first.bytes().begin(), first.bytes().end(), expectedIndices.bytes().begin(), expectedIndices.bytes().end()) != first.bytes().end(), "Original shared vertex indices or polygon terminators changed");

@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <dust3d/base/retained_payload_budget.h>
+#include <iterator>
+#include <map>
+#include <string>
 namespace dust3d {
 namespace native {
     namespace {
@@ -58,6 +61,40 @@ namespace native {
             properties.appendInt64(source);
             properties.appendInt64(destination);
             return FbxNode("C", std::move(properties));
+        }
+        /// Identifier that the format pairs with the fixed creation time below; both follow the reference exporter.
+        FbxNode fileId()
+        {
+            FbxPropertyBlock properties;
+            properties.appendRaw({ 0x28, 0xb3, 0x2a, 0xeb, 0xb6, 0x24, 0xcc, 0xc2, 0xbf, 0xc8, 0xb0, 0x2a, 0xa9, 0x2b, 0xfc, 0xf1 });
+            return FbxNode("FileId", std::move(properties));
+        }
+        FbxNode sceneDocuments()
+        {
+            FbxPropertyBlock properties;
+            properties.appendInt64(612149999);
+            properties.appendString("Dust3D");
+            properties.appendString("Scene");
+            FbxPropertyBlock root;
+            root.appendInt64(0);
+            return FbxNode("Documents", FbxPropertyBlock(), children(integer("Count", 1), FbxNode("Document", std::move(properties), children(FbxNode("RootNode", std::move(root))))));
+        }
+        FbxNode objectDefinitions(const std::vector<FbxNode>& objects)
+        {
+            std::map<std::string, int32_t> counts { { "GlobalSettings", 1 } };
+            for (const auto& object : objects)
+                ++counts[std::string(object.name().begin(), object.name().end())];
+            int32_t total = 0;
+            std::vector<FbxNode> types;
+            for (const auto& count : counts) {
+                total += count.second;
+                FbxPropertyBlock properties;
+                properties.appendString(count.first);
+                types.emplace_back("ObjectType", std::move(properties), children(integer("Count", count.second)));
+            }
+            auto result = children(integer("Version", 100), integer("Count", total));
+            std::move(types.begin(), types.end(), std::back_inserter(result));
+            return FbxNode("Definitions", FbxPropertyBlock(), std::move(result));
         }
         FbxNode stringParameter(const char* name, const char* value)
         {
@@ -569,7 +606,8 @@ namespace native {
             if (clips && !clips->empty())
                 appendAnimationClips(*rig, *clips, bindWorld, objects, connections);
         }
-        auto roots = children(FbxNode("FBXHeaderExtension", FbxPropertyBlock(), children(integer("FBXHeaderVersion", 1003), integer("FBXVersion", 7400), text("Creator", "Dust3D native"))), FbxNode("GlobalSettings", FbxPropertyBlock(), children(integer("Version", 1000), FbxNode("Properties70", FbxPropertyBlock(), std::move(settings)))), FbxNode("Objects", FbxPropertyBlock(), std::move(objects), { maximumBytes }), FbxNode("Connections", FbxPropertyBlock(), std::move(connections)));
+        auto definitions = objectDefinitions(objects);
+        auto roots = children(FbxNode("FBXHeaderExtension", FbxPropertyBlock(), children(integer("FBXHeaderVersion", 1003), integer("FBXVersion", 7400), text("Creator", "Dust3D native"))), fileId(), text("CreationTime", "1970-01-01 10:00:00:000"), text("Creator", "Dust3D native"), FbxNode("GlobalSettings", FbxPropertyBlock(), children(integer("Version", 1000), FbxNode("Properties70", FbxPropertyBlock(), std::move(settings)))), sceneDocuments(), FbxNode("References"), std::move(definitions), FbxNode("Objects", FbxPropertyBlock(), std::move(objects), { maximumBytes }), FbxNode("Connections", FbxPropertyBlock(), std::move(connections)), FbxNode("Takes", FbxPropertyBlock(), children(text("Current", ""))));
         return encodeFbxDocument(roots, limits);
     }
     OwnedFbxDocument encodeFbxMeshScene(const Object& source, FbxDocumentLimits limits)
