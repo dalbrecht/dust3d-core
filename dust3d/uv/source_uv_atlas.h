@@ -34,6 +34,7 @@ struct SourceUvAtlasOptions {
     size_t maximumPayloadBytes = 0; // Zero selects 64 MiB; maximum 256 MiB.
     size_t maximumChartCount = 50000; // Includes the legacy region; supported range 1..100000.
     const std::atomic_bool* cancellation = nullptr; // Borrowed only during build().
+    float chartPadding = ChartPacker::defaultPadding; // Per side, up to ChartPacker::maximumPadding.
 };
 class SourceUvAtlasBuilder {
 public:

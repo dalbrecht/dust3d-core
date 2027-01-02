@@ -116,6 +116,13 @@ public:
     /// Example: `auto baked = TextureBaker::bake(object, atlas, inputs, options);`
     static TextureBakeResult bake(const Object& object, const UvAtlas& atlas,
         const TextureBakeInputs& inputs = {}, const TextureBakeOptions& options = {});
+
+    /// Find the smallest map that bake() would return for the same arguments, without rendering.
+    /// Sizes for maps that the document does not need are ignored.
+    /// @return Side length in texels.
+    /// @throws TextureBakeError Invalid inputs or cancellation.
+    static size_t smallestMapSize(const Object& object, const UvAtlas& atlas,
+        const TextureBakeInputs& inputs = {}, const TextureBakeOptions& options = {});
 };
 }
 #endif

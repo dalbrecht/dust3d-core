@@ -147,6 +147,39 @@ void proceduralAndAdmission(const std::vector<uint8_t>& bytes)
             && dust3d_source_baked_mesh_texture_level_count(owner.get(), 999) == 0,
         "Null, absent and out-of-range native mip views are safe");
 }
+/// Several parts share one atlas, so their charts need wide spacing to keep smaller levels apart.
+void severalChartsKeepLevels(const std::vector<uint8_t>& bytes, double expected)
+{
+    auto settings = options();
+    settings.maximum_levels = 4;
+    settings.source.legacy.material_size = settings.source.legacy.normal_size = 256;
+    auto owner = load(bytes, settings);
+    require(dust3d_source_baked_mesh_maximum_sampling_lod(owner.get()) == expected, "Documents with several charts must keep their smaller levels");
+    require(dust3d_source_baked_mesh_texture_level_count(owner.get(), DUST3D_TEXTURE_COLOR) == 1 + static_cast<size_t>(expected), "Every permitted level must be available");
+    // These documents have no normal map, so its size must not limit the levels.
+    settings.source.legacy.normal_size = 1;
+    auto unusedNormal = load(bytes, settings);
+    require(!dust3d_source_baked_mesh_texture(unusedNormal.get(), DUST3D_TEXTURE_NORMAL).pixels, "The fixture must have no normal map");
+    require(dust3d_source_baked_mesh_maximum_sampling_lod(unusedNormal.get()) == expected, "The size of an absent normal map must not limit the levels");
+    settings.source.legacy.normal_size = 256;
+    // Spacing is only for levels: one-level and base-only requests keep the same layout as before.
+    settings.maximum_levels = 1;
+    auto base = load(bytes, settings);
+    Dust3DError error {};
+    Owner original(dust3d_source_baked_mesh_load(bytes.data(), bytes.size(), &settings.source, &error), dust3d_source_baked_mesh_destroy);
+    require(original != nullptr, error.message);
+    const auto count = dust3d_source_baked_mesh_triangle_count(original.get());
+    require(count && count == dust3d_source_baked_mesh_triangle_count(base.get()) && count == dust3d_source_baked_mesh_triangle_count(owner.get()), "Spacing must not change the geometry");
+    bool isMoved = false;
+    for (size_t index = 0; index < count; ++index)
+        for (size_t corner = 0; corner < 3; ++corner)
+            for (size_t axis = 0; axis < 2; ++axis) {
+                const auto uv = dust3d_source_baked_mesh_triangles(original.get())[index].uv[corner][axis];
+                require(uv == dust3d_source_baked_mesh_triangles(base.get())[index].uv[corner][axis], "A base-only layout must not move");
+                isMoved |= uv != dust3d_source_baked_mesh_triangles(owner.get())[index].uv[corner][axis];
+            }
+    require(isMoved, "The layout with levels must use wider spacing");
+}
 }
 int main(int argc, char** argv)
 {
@@ -154,6 +187,8 @@ int main(int argc, char** argv)
         require(argc == 2, "Fixture path required");
         importedAndOwned(read(argv[1], "ImportedSurface.ds3"));
         proceduralAndAdmission(read(argv[1], "Capsule.ds3"));
+        severalChartsKeepLevels(read(argv[1], "RoundedCrossing.ds3"), 3);
+        severalChartsKeepLevels(read(argv[1], "Sword.ds3"), 2);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -951,6 +951,17 @@ namespace detail {
         return result;
     }
 }
+size_t TextureBaker::smallestMapSize(const Object& object, const UvAtlas& atlas, const TextureBakeInputs& inputs, const TextureBakeOptions& options)
+{
+    validate(object, atlas, inputs, options);
+    size_t result = options.colorSize;
+    const auto materialMaps = detail::detectTextureMaterialMaps(atlas, inputs, options);
+    if (materialMaps.hasMetallic || materialMaps.hasRoughness || materialMaps.hasEmissive)
+        result = std::min(result, options.materialSize);
+    if (options.normalSize < result && confirmsNormalGeometry(object, atlas, inputs, options))
+        result = options.normalSize;
+    return result;
+}
 TextureBakeResult TextureBaker::bake(const Object& object, const UvAtlas& atlas, const TextureBakeInputs& inputs, const TextureBakeOptions& options)
 {
     validate(object, atlas, inputs, options);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Space texture charts wider when smaller texture levels are requested, so models with several parts keep those levels. Previously, only models with a single chart did (#59).
 - Write the file ID, creation time and other standard sections in FBX exports, as the original app does.
 - Blend the seams between combined parts from the colors of the parts they join. Previously, seams that touched another seam could turn gray in textures.
 - Keep the original faces of combined parts when only an unused Boolean result needs repair. Previously, some models gained many extra faces.

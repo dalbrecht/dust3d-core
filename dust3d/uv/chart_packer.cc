@@ -32,6 +32,15 @@ void ChartPacker::setCharts(const std::vector<std::pair<float, float>>& chartSiz
     m_chartSizes = chartSizes;
 }
 
+bool ChartPacker::setPadding(float fraction)
+{
+    if (!(fraction >= defaultPadding && fraction <= maximumPadding))
+        return false;
+    m_paddingSize = fraction;
+    m_result.clear();
+    return true;
+}
+
 const std::vector<std::tuple<float, float, float, float, bool>>& ChartPacker::getResult()
 {
     return m_result;
